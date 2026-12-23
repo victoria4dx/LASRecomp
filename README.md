@@ -355,6 +355,8 @@ none of their files are used):
 - [rgbcx](https://github.com/richgel999/bc7enc) by Richard Geldreich, Jr. - compresses the randomizer's recoloured chest
   and title logo textures (MIT or public domain, `third_party/rgbcx/LICENSE`)
 - [Sparkle](https://sparkle-project.org) - the macOS app's updater (MIT, `Contents/Resources/Sparkle-LICENSE.txt` in the app)
+- HD Rumble by [RenHDrum](https://github.com/trzz1214/RenHDrum) (Three-Dola) - the game's vibration on Switch, PlayStation,
+  Xbox, Steam and Flydigi controllers on Windows (MIT, `third_party/renhdrum/LICENSE-MIT`)
 - [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego
   Gutierrez - the anti-aliasing option (MIT, `third_party/smaa/LICENSE.txt`)
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) - the Windows and Linux upscaler
@@ -423,6 +425,7 @@ root (made from [`licenses/`](licenses)):
 | Hylia Serif font (Beta) | 0.009 | Free, not for profit (no license file) | https://artsyomni.com/hyliaserif |
 | BIZ UDPGothic font (Regular, Linux) | 1.05 (Google Fonts) | SIL OFL 1.1 | https://github.com/googlefonts/morisawa-biz-ud-gothic, https://github.com/google/fonts/tree/main/ofl/bizudpgothic |
 | DejaVu Sans font (Book, Bold) | 2.37 | Bitstream Vera license (DejaVu changes public domain) | https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37 |
+| RenHDrum (HD Rumble, Windows; with Flydigi Apex 5 support) | 0.8.1, commit `8d55469` | MIT or Apache 2.0 | https://github.com/victoria4dx/RenHDrum/tree/flydigi-apex5, https://github.com/trzz1214/RenHDrum |
 | SMAA (shader and lookup textures, built in) | 2013 (repository master) | MIT | https://github.com/iryoku/smaa |
 | Vulkan Memory Allocator (Windows, Linux, Android; built in) | 3.3.0 | MIT | https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/releases/tag/v3.3.0 |
 | AMD FidelityFX Super Resolution 1 (Windows, Linux, Android; ported, built in) | 1.0.2 | MIT | https://github.com/GPUOpen-Effects/FidelityFX-FSR/releases/tag/v1.0.2 |

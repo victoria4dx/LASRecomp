@@ -147,6 +147,7 @@ static uint8_t *heap_mem;
 #define HEAP_MAX (64ull << 20)
 #define HEAP_BASE ((uint64_t)(uintptr_t)heap_mem)
 #define LOG(...) fprintf(stderr, __VA_ARGS__)
+#include "tex_hash.h"  // (range_hash: with the CPU's AVX-512 where it has it, runtime/avx512.c)
 static uint64_t heap_size = 16ull << 20;  // (the test ranges below sit under 8 MB; the ring follows at 16 MB)
 static uint64_t kernel_heap_size(void) { return heap_size; }
 static unsigned commits;
@@ -197,6 +198,8 @@ static uint64_t vk_pending_seq(void) { return pending; }
 static uint64_t renderer_issued_seq(void) { return issued; }
 static const char *wait_why;
 static void vk_wait_seq(uint64_t seq) { assert(seq <= issued); waited = seq; completed = seq; }
+static uint64_t vk_free_seq(void) { return completed; }  // (no stereoscopic 3D: a frame is drawn once)
+static void vk_wait_free(uint64_t seq, const char *what) { (void)what; vk_wait_seq(seq); }
 static int pool_flags = 4;  // CPU_CACHED
 int nvn_pool_flags_at(uint64_t addr) { (void)addr; return pool_flags; }
 static uint64_t frame = 10;
@@ -852,7 +855,7 @@ with tempfile.TemporaryDirectory(prefix='vulkan-overlap-') as temporary:
         cfile.write_text(harness)
         exe = temporary / (f'{name}.exe' if os.name == 'nt' else name)
         subprocess.run(shlex.split(os.environ.get('CC', 'clang')) + ['-std=gnu11', '-O1', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
-                        '-I', str(nvn), str(cfile), '-o', str(exe)], check=True)
+                        '-I', str(nvn), '-I', str(root / 'runtime/nvn'), str(cfile), str(root / 'runtime/avx512.c'), '-o', str(exe)], check=True)
         env = dict(os.environ)
         env.pop('LARECOMP_OVERLAP_WATCH', None)
         if name == 'decide':  # default on with tracking, off without (unless forced), =0 off
@@ -868,6 +871,7 @@ with tempfile.TemporaryDirectory(prefix='vulkan-overlap-') as temporary:
         if name == 'snap':  # the hash probe (watch off), the write watch, no tracking
             subprocess.run([str(exe)], check=True, timeout=10, env=dict(env, LARECOMP_OVERLAP_WATCH='0'))
             subprocess.run([str(exe), 'watch'], check=True, timeout=10, env=env)
+            subprocess.run([str(exe), 'watch'], check=True, timeout=10, env=dict(env, LARECOMP_AVX512='0'))  # (the plain loops)
             subprocess.run([str(exe), 'notrack'], check=True, timeout=10, env=env)
         else:
             subprocess.run([str(exe)], check=True, timeout=10, env=env)

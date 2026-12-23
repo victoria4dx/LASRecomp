@@ -183,6 +183,7 @@ endif
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
             -lvulkan-1 -lws2_32 -lwinmm -lole32 -lshell32 -lcomdlg32 -luuid -lshaderc_shared \
+            -ld3d11 -ldxgi -ldxguid -lversion \
             $(if $(RELEASE),-Wl$(comma)--subsystem$(comma)windows -Wl$(comma)--strip-debug)  # release: no console window (log -> lasrecomp.log + lasrecomp-backup-*.log), no debug info
 ifeq ($(WINARCH),aarch64)
 LDFLAGS  += -lpthread  # (winpthreads: linked implicitly by UCRT64's toolchain, not by CLANGARM64's)
@@ -403,6 +404,8 @@ $(B)/third_party/renhdrum_recomp_bridge.o: third_party/renhdrum/renhdrum_recomp_
 	$(CC) -O2 -g -fno-strict-aliasing -Wno-everything $(filter-out -DWIN32_LEAN_AND_MEAN,$(OSFLAGS)) $(PATHMAP) -c $< -o $@
 $(B)/rt/zipfile.o: $(MINIZ)/.fetched
 $(B)/rt/zipfile.o: RTFLAGS += -I$(MINIZ)
+# (leiasr.c: SEH around the calls into the 3D display's runtime, which throws C++ exceptions)
+$(B)/rt/nvn/vulkan/leiasr.o: RTFLAGS += -fms-extensions
 
 gen: $(LASGEN)
 	$(LASGEN) sdk extracted/exefs/sdk 0x7004000000 $(GEN)/sdk --hle runtime/hle/hle_symbols.txt $(GENSIMD)
@@ -532,7 +535,8 @@ $(LASRANDO): $(LASRANDO_C) $(LASRANDO_CXX) $(wildcard runtime/rando/*.h runtime/
 	$(CC) -std=gnu11 -O2 -c runtime/rando/json.c -o build/lasrando.o/json.o
 	$(CC) -std=gnu11 -O2 -c runtime/rando/sha512.c -o build/lasrando.o/sha512.o
 	$(CC) -std=gnu11 -O2 -c runtime/nvn/tegra.c -o build/lasrando.o/tegra.o
-	$(CXX) -std=c++17 -O2 -pthread $(LASRANDO_CXX) build/lasrando.o/seed.o build/lasrando.o/json.o build/lasrando.o/sha512.o build/lasrando.o/tegra.o -o $@
+	$(CC) -std=gnu11 -O2 -c runtime/avx512.c -o build/lasrando.o/avx512.o
+	$(CXX) -std=c++17 -O2 -pthread $(LASRANDO_CXX) build/lasrando.o/seed.o build/lasrando.o/json.o build/lasrando.o/sha512.o build/lasrando.o/tegra.o build/lasrando.o/avx512.o -o $@
 
 # The game code generator on the command line (runtime/gen/cli.cpp; the app runs the same code in-process): `make gen`,
 # tools/test_gen_cpp.py

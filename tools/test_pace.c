@@ -18,6 +18,7 @@
 static uint64_t t_ns = 1000000000ull, cpu_ns, gpu_total_ns;
 __thread uint64_t g_blocked_ns, g_rq_wait_ns, g_rq_lock_ns, g_submit_ns, g_gpu_wait_ns, g_present_ns, g_hooks_ns;
 volatile uint64_t g_vsync_count, g_vsync_ns;
+uint64_t g_vsync_period = 16666667;  // runtime/hle/vi.c
 uint64_t pace_test_game_mgr;
 int pace_test_fixed;  // the FPS row: 0 Auto, 30 or 60 (pace.c pace_fixed)
 static uint8_t game_mgr[0x700];

@@ -3,6 +3,7 @@
 // no window, no game files.
 // Build: clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind
 #include <SDL3/SDL.h>
+#define HD_RUMBLE_NONE
 static void input_reset(void);
 static void input_pad_poll(void);
 static void input_load_user_mappings(void);

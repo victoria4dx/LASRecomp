@@ -6,7 +6,7 @@
 //   which opens the game's song choice, and the song chosen puts it on that direction, Y left as it was (#1038).
 //   Using: the game's own item code. Each Items page item has a "use it now?" check (main+0xd50e60 .. 0xd52fb0: Y
 //   newly pressed with the item on Y, PlayerStatus +0xa2, or X with it on X, +0xa3) that runs only while Link may use
-//   items. tools/patches.py EQUIP_Y_*_SITES make a newly pressed direction count there too, for its own item: one press
+//   items. runtime/gen/patches.cpp EQUIP_Y_*_SITES make a newly pressed direction count there too, for its own item: one press
 //   uses it, and with Y or X pressed at the same time both items are used (bomb arrows). X / Y keep their items.
 //   A bottle's fairy is let out by another check of the same kind (Link's "bottle N pressed" bytes, #1031): the same
 //   patches cover it.
@@ -154,7 +154,7 @@ uint64_t dpad_items_input(uint64_t b) {
     return b & ~DIRS;  // (the stick moves the cursor)
 }
 
-// ---- the Ocarina's song choice (tools/patches.py SONG_CHOICE_*, *_ASSIGN_SITE; game thread)
+// ---- the Ocarina's song choice (runtime/gen/patches.cpp SONG_CHOICE_OPEN_SITE, *_ASSIGN_SITE; game thread)
 static int song_press_take(void) {
     int d = g_song_press;
     g_song_press = -1;
@@ -177,7 +177,7 @@ int rt_song_assign(int from_choice) {
     return 1;
 }
 
-// ---- the item checks (tools/patches.py EQUIP_Y_TEST_SITES / EQUIP_Y_READ_SITES; game thread)
+// ---- the item checks (runtime/gen/patches.cpp EQUIP_Y_TEST_SITES / EQUIP_Y_READ_SITES; game thread)
 // An item check's Y test: the buttons newly pressed, in the game's own bits (Y 3; the d-pad Left 8, Right 9, Down 10,
 // Up 11). Go on to the item on Y?
 int rt_equip_y_test(uint32_t pressed) {

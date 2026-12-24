@@ -47,6 +47,20 @@ int rt_romfs_missing;
 const char *rando_seed_dir(void) { return NULL; }
 bool romfs_layout(const char *p, RomfsLayout *l, char *why, size_t n) { abort(); }
 bool rando_romfs_override(const char *p, char *out, size_t n) { abort(); }
+// (no seed here: the seed build and its record are never reached)
+const RandoSeed *rando_seed(void) { return NULL; }
+char *rando_seed_decisions_json(const RandoSeed *s, size_t *len) { (void)s, (void)len; return NULL; }
+bool rando_seed_has_table(const RandoSeed *s, const char *t) { (void)s, (void)t; return false; }
+bool rando_build_seed(const char *j, size_t l, RandoGameRead r, RandoGameList li, void *c) { (void)j, (void)l, (void)r, (void)li, (void)c; return false; }
+void rando_build_clear(void) {}
+void rando_build_set_player(bool skip_tarin_intro) { (void)skip_tarin_intro; }
+Settings g_settings;
+const uint8_t *rando_built_file(const char *p, size_t *size) { (void)p, (void)size; return NULL; }
+bool rando_built_deferred(const char *p, uint64_t *size) { (void)p, (void)size; return false; }
+bool rando_built_has(const char *p) { (void)p; return false; }
+size_t rando_built_read(const char *p, uint64_t off, uint8_t *dst, size_t len) { (void)p, (void)off, (void)dst, (void)len; return 0; }
+size_t rando_built_count(void) { return 0; }
+const char *rando_built_path(size_t i) { (void)i; return NULL; }
 void romfs_file_read_hook(const char *p) { abort(); }
 void enemy_random_filter(const char *p, uint64_t off, uint8_t *d, uint64_t n) {}
 void rt_fatal_msg(const char *fmt, ...) { abort(); }
@@ -54,9 +68,14 @@ void rt_fatal_trace(void) { abort(); }
 void save_editor_file_read(const char *p, uint64_t a, int64_t o, int64_t n) {}
 void weather_cycle_save_read(const char *p, uint64_t a, int64_t o, int64_t n) {}  // (runtime/nvn/weather_cycle.c)
 void weather_cycle_save_written(const char *p, uint64_t a, int64_t o, int64_t n) {}
+void season_save_read(const char *p, uint64_t a, int64_t o, int64_t n) {}  // (runtime/nvn/season_cycle.c)
+void season_save_written(const char *p, uint64_t a, int64_t o, int64_t n) {}
 void dpad_items_save_read(const char *p, uint64_t a, int64_t o, int64_t n) {}  // (runtime/hle/dpad_items.c)
 void dpad_items_save_written(const char *p, uint64_t a, int64_t o, int64_t n) {}
 void pace_hitch(const char *why) {}  // (runtime/nvn/pace.c: a save commit is a stall)
+#ifndef HOST_FS_REAL_SAVES  // (tools/test_saves_mount.c links the real one, runtime/saves.c)
+void saves_finish_dir(const char *d) { (void)d; }  // (runtime/saves.c: an import's leftovers; tools/test_saves.c)
+#endif
 static int notices;  // save-failed warnings shown (fs.c tells the player once per run)
 void menu_save_failed(const char *folder) { notices++; }
 #ifdef __linux__

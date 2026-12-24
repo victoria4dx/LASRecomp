@@ -3,7 +3,7 @@
 // Switching seeds reboots the game in place (game data is read at boot: runtime/main.c), the window stays; each seed
 // keeps its own save slots.
 #include <ctype.h>
-#include <dirent.h>
+#include "../platform/dirent_compat.h"  // (not <dirent.h>: long names on Windows)
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -14,6 +14,9 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -22,6 +25,7 @@
 #include "option_rows.h"
 #include "plastic.h"
 #include "seed_hash.h"
+#include "../rando/solve/generate.h"
 
 extern "C" {
 #include "../hle.h"
@@ -85,6 +89,8 @@ static void scan(void) {
     if (!d) return;
     while (struct dirent *e = readdir(d)) {
         if (e->d_name[0] == '.') continue;
+        size_t nl = strlen(e->d_name);
+        if (nl > 7 && !strcmp(e->d_name + nl - 7, ".import")) continue;  // (a seed still being imported: runtime/saves.c)
         std::string dir = std::string("rando/") + e->d_name;
         struct stat sb;
         if (stat((dir + "/exefs/1.0.0.pchtxt").c_str(), &sb)) continue;
@@ -107,8 +113,16 @@ static void scan(void) {
 #endif
 }
 
-// ---- generation (background process)
-static PlatProc g_gen_pid;
+// ---- generation: the native generator (runtime/rando/solve/generate.h) on a worker thread
+static struct {
+    std::thread thread;
+    std::atomic<bool> running{false}, finished{false}, cancel{false};
+    std::mutex lock;
+    float frac = 0;
+    std::string label;
+    rando::solve::GenerateResult result;
+} g_native;
+static bool gen_running(void) { return g_native.running; }
 static std::string g_gen_seed, g_gen_status;
 static float g_gen_frac;
 static double g_gen_start;
@@ -173,7 +187,8 @@ struct GenOpts {
     // made before it hold 0 = the maze, as they were
     bool fast_egg = true;
     bool no_start_mambo = false;  // Manbo's Mambo not given at the start (before the split: with the Ocarina)
-    bool weather_cycle = false;  // weather-cycle: the overworld's weather changes on its own (runtime/nvn/weather_cycle.c)
+    bool weather_cycle = false;  // weather-cycle: the seasons go round and the overworld's weather changes on its own (runtime/nvn/weather_cycle.c)
+    bool wallet = false;        // shuffle-wallet: no rupees until the wallet is found (runtime/hle/wallet.c)
     bool mix_dungeons = false;  // mix-dungeon-entrances: dungeon doors shuffled with the houses' (entrance_logic.py)
 };
 static GenOpts g_opts;
@@ -241,9 +256,9 @@ static bool *opt_flags(GenOpts &o, int i) {  // the yes/no options, in ID order 
                  &o.digs, &o.miniboss_souls, &o.no_start_sword, &o.no_start_shield, &o.no_start_ocarina,
                  &o.tunic_upgrades, &o.shellsanity, &o.race, &o.random_cosmetics, &o.apples, &o.chest_looks,
                  &o.retired_key_rings, &o.hints, &o.rocks, &o.fast_egg, &o.compass_differs, &o.no_start_mambo,
-                 &o.weather_cycle, &o.retired_labyrinth, &o.mix_dungeons};
+                 &o.weather_cycle, &o.retired_labyrinth, &o.mix_dungeons, &o.ohko, &o.wallet};
                  // (order after random_cosmetics: apples, chest_looks, key rings (retired), hints, rocks, fast_egg,
-                 // compass_differs, no_start_mambo, weather_cycle, labyrinth (retired), mix_dungeons)
+                 // compass_differs, no_start_mambo, weather_cycle, labyrinth (retired), mix_dungeons, ohko, wallet)
     return i < (int)(sizeof f / sizeof *f) ? f[i] : NULL;
 }
 
@@ -309,14 +324,17 @@ static std::string seed_id_decode(const char *text, GenOpts &o) {
     x.n = 0;
     int ver = (int)x.get(4);
     if (bits == SEED_ID_BITS ? ver != SEED_ID_VERSION : bits == SEED_ID_BITS_V4 ? ver != 4 : ver != 2 && ver != 3)
-        return LN("This ID is from another LAS Recomp version.");
+        return LN("This ID is from another ReAwakening version.");
     GenOpts t = o;
     t.rng = x.get(36);
     t.logic = (int)x.get(3); t.dungeon_items = (int)x.get(2); t.keysanity = (int)x.get(2); t.traps = (int)x.get(3);
     t.seashells = (int)x.get(3); t.tunic = (int)x.get(4); t.entrances = (int)x.get(2); t.start_rupees = (int)x.get(10);
     t.room_shuffle = ver >= 3 ? (int)x.get(2) : 0;
     t.shopsanity = ver >= 4 ? (int)x.get(2) : 0;
-    for (int i = 0; bool *f = opt_flags(t, i); i++) *f = ver >= 4 || i < SEED_ID_FLAGS_V3 ? x.get(1) : 0;
+    // (the flags stop at the ID's first fixed place: a v4 ID's stealing bits and checksum aren't flags added since)
+    int flags_end = bits == SEED_ID_BITS ? id_startinst(bits) : bits == SEED_ID_BITS_V4 ? id_stealsword(bits) : bits;
+    for (int i = 0; bool *f = opt_flags(t, i); i++)
+        *f = (ver >= 4 || i < SEED_ID_FLAGS_V3) && x.n < flags_end ? x.get(1) : 0;
     bool v4up = bits != SEED_ID_BITS_V3;
     if (v4up) { x.n = id_mbfreq(bits); t.miniboss_freq = (int)x.get(2); } else t.miniboss_freq = 0;
     if (v4up) { x.n = id_enemymode(bits); t.enemy_mode = (int)x.get(1); } else t.enemy_mode = 0;
@@ -330,7 +348,6 @@ static std::string seed_id_decode(const char *text, GenOpts &o) {
         t.entrances > 3 || t.start_rupees > 999 || t.tri_needed > 50 || t.tri_extra > 2 ||
         t.start_instruments > 8)
         return LN("Not a valid seed ID.");
-    t.ohko = false;
     // retired choices (older IDs still load): logic is always basic, story scenes always skipped, tier 3
     // (+ connector caves) is part of tier 2 now, and the Coherent room shuffle (1) is Coupled
     t.logic = 0;
@@ -415,42 +432,54 @@ static std::string clean_name(const char *in) {  // a seed name as a folder name
     }
     while (!n.empty() && n.back() == ' ') n.pop_back();
     while (!n.empty() && (n[0] == ' ' || n[0] == '.')) n.erase(0, 1);
+    // never a Windows device name (con, nul, com1, ...): Windows can't make that folder or import its saves
+    std::string low = n;
+    for (char &c : low) c = (char)tolower((unsigned char)c);
+    bool device = low == "con" || low == "prn" || low == "aux" || low == "nul" ||
+                  (low.size() == 4 && (!low.compare(0, 3, "com") || !low.compare(0, 3, "lpt")) && low[3] >= '1' &&
+                   low[3] <= '9');
+    if (device) n += '_';
     return n;
 }
 
-// The seed generator: the standalone helper (tools/rando/rando_gen.spec, `make rando-helper`; no Python needed) next to
-// the executable or in the .app's Resources (LARECOMP_RANDO_GEN=<path>: that one), else (source tree) the LAS venv
-// running tools/rando/las_headless.py. Either takes <romfs> <seed dir> <request.json> and prints
-// `stage <fraction> <label>` lines.
-static std::vector<std::string> generator_cmd(void) {
-    if (const char *g = getenv("LARECOMP_RANDO_GEN")) return {g};
-#ifdef __ANDROID__
-    // Android: no rando-gen (PyInstaller has no Android target): the app's own Python runs tools/rando/las_headless.py
-    // from the files the activity unpacks into LARECOMP_GEN_DIR, with the modules android/deps/build_gen_deps.sh builds
-    // in its site/. Its environment is the game code builder's (runtime/gamebuild.c android_env: the same values, so a
-    // build running meanwhile is unaffected); the room shuffle's scratch folder and Python's temp files go in internal
-    // storage, as Android's shared storage, where the seed is written, has no symlinks.
-    const char *lib = getenv("LARECOMP_NATIVE_LIB_DIR"), *gen = getenv("LARECOMP_GEN_DIR");
-    if (lib && *lib && gen && *gen) {
-        std::string g = gen, tmp = g + "/../rando_tmp";
-        mkdir(tmp.c_str(), 0700);
-        setenv("PYTHONHOME", (g + "/python").c_str(), 1);
-        setenv("PYTHONPATH", (g + "/site:" + g + "/tools").c_str(), 1);
-        setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
-        setenv("LD_LIBRARY_PATH", lib, 1);
-        setenv("LARECOMP_RANDO_SCRATCH", tmp.c_str(), 1);
-        return {std::string(lib) + "/libpymain.so", g + "/tools/rando/las_headless.py"};
-    }
-#endif
-    char p[1024], s[1024];  // (runtime/paths.h: <exe dir>/rando-gen/, <exe dir>/../Resources/rando-gen/, the source tree)
-#if PLAT_IOS
-    // the script itself: plat_spawn runs it in the embedded Python (runtime/platform/ios_python.m)
-    if (rt_resource("rando-gen/las_headless.py", NULL, p, sizeof p)) return {p};
-#endif
-    if (rt_resource("rando-gen/rando-gen" PLAT_EXE_SUFFIX, NULL, p, sizeof p)) return {p};
-    if (rt_resource(NULL, "third_party/LAS-Randomizer/" PLAT_VENV_PYTHON, p, sizeof p) &&
-        rt_resource(NULL, "tools/rando/las_headless.py", s, sizeof s)) return {p, s};
-    return {"third_party/LAS-Randomizer/" PLAT_VENV_PYTHON, "tools/rando/las_headless.py"};
+// the native generator on a worker thread; its stages go to generate.log (`stage <fraction> <label>` lines)
+static void start_native_generation(const std::string &romfs, const std::string &dir, const std::string &req, const std::string &log) {
+    if (g_native.thread.joinable()) g_native.thread.join();
+    g_native.running = true, g_native.finished = false, g_native.cancel = false;
+    g_native.frac = 0, g_native.label.clear(), g_native.result = {};
+    std::string name = g_opts.seed;
+    g_native.thread = std::thread([romfs, dir, req, log, name] {
+        FILE *lf = fopen(log.c_str(), "w");
+        rando::solve::GenerateResult r;
+        try {
+            rando::solve::Value request = rando::solve::Value::load_json(req);
+            rando::solve::GenerateOptions opt;
+            opt.folder_name = name;
+            r = rando::solve::generate(
+                request, rando::solve::game_files_dir(romfs), rando::solve::generate_to_dir(dir),
+                [&](double f, const std::string &label) {
+                    std::lock_guard<std::mutex> lk(g_native.lock);
+                    g_native.frac = (float)f, g_native.label = label;
+                    if (lf) fprintf(lf, "stage %.3f %s\n", f, label.c_str()), fflush(lf);
+                },
+                &g_native.cancel, opt);
+        } catch (const std::exception &e) {
+            r.status = rando::solve::GenStatus::Failed, r.error = e.what();
+        }
+        if (lf) {
+            for (const std::string &l : r.log) fprintf(lf, "%s\n", l.c_str());
+            if (r.status == rando::solve::GenStatus::Done) fprintf(lf, "done (native, %.2f s)\n", r.seconds);
+            else fprintf(lf, "error %s\n", r.error.c_str());
+            fclose(lf);
+        }
+        LOG("[rando] native generator: %s%s%s (%.2f s)\n", r.status == rando::solve::GenStatus::Done ? "seed made" : "stopped",
+            r.error.empty() ? "" : ": ", r.error.c_str(), r.seconds);
+        {
+            std::lock_guard<std::mutex> lk(g_native.lock);
+            g_native.result = r;
+        }
+        g_native.finished = true;
+    });
 }
 
 static void start_generation(void) {
@@ -488,7 +517,8 @@ static void start_generation(void) {
     fprintf(f, " \"open-mabe\": %s, \"fast-songs\": %s, \"OHKO\": %s, \"boss-cutscenes\": %s, \"create-spoiler\": %s,\n",
             g_opts.open_mabe ? "true" : "false", g_opts.fast_songs ? "true" : "false", g_opts.ohko ? "true" : "false",
             g_opts.boss_cutscenes ? "true" : "false", g_opts.spoiler ? "true" : "false");
-    fprintf(f, " \"starting-rupees\": %d, \"blur-removal\": false,\n", g_opts.start_rupees);
+    fprintf(f, " \"starting-rupees\": %d, \"blur-removal\": false,\n", g_opts.wallet ? 0 : g_opts.start_rupees);
+    if (g_opts.wallet) fprintf(f, " \"shuffle-wallet\": true,\n");  // (off: not written, seeds as before)
     {  // what Link starts with (the rest of the pool is placed with logic)
         std::string st;
         if (!g_opts.no_start_sword) st += "\"sword\", ";
@@ -551,51 +581,43 @@ static void start_generation(void) {
     std::string log = dir + "/generate.log";
     std::string romfs = g_romfs_dir ? g_romfs_dir : "extracted/romfs";
     auto abs = [](std::string &p) { if (p[0] != '/' && !(p.size() > 1 && p[1] == ':')) p = std::string(rt_data_root()) + "/" + p; };
-    abs(romfs), abs(dir), abs(req);  // (the helper / script change directory: absolute, in the data root)
-    std::vector<std::string> cmd = generator_cmd();
-    std::vector<const char *> argv;
-    for (auto &a : cmd) argv.push_back(a.c_str());
-    for (const char *a : {romfs.c_str(), dir.c_str(), req.c_str(), (const char *)NULL}) argv.push_back(a);
-    setenv("PYTHONHASHSEED", "0", 1);  // (set iteration order must not differ between runs: same ID, same seed)
-    g_gen_pid = plat_spawn(argv.data(), log.c_str(), false);
-    int rc = !g_gen_pid;
+    abs(romfs), abs(dir), abs(req);  // (absolute, in the data root)
     g_gen_seed = g_opts.seed;
-    g_gen_failed = g_gen_done = rc != 0;
-    g_gen_status = rc ? L("Couldn't start the seed generator. rando-gen might be missing.") : L("Starting...");
     g_gen_frac = 0;
     g_gen_start = ImGui::GetTime();
-    if (rc) g_gen_pid = 0;
+    g_gen_failed = g_gen_done = false;
+    g_gen_status = L("Starting...");
+    start_native_generation(romfs, dir, req, log);
+}
+
+static void finish_generation(bool failed, const std::string &status) {
+    g_gen_failed = failed;
+    g_gen_done = true;
+    g_gen_status = status;
+    g_scanned = false;
+    g_opts.seed[0] = 0;
+    g_opts.rng = new_rng();  // next seed: a fresh ID
 }
 
 static void poll_generation(void) {
-    if (!g_gen_pid) return;
-    std::string log = read_file("rando/" + g_gen_seed + "/generate.log");
-    size_t p = log.rfind("\nstage ");  // `stage <fraction> <label>` lines from tools/rando/las_headless.py
-    if (p != std::string::npos) {
-        size_t e = log.find('\n', p + 1);
-        std::string line = log.substr(p + 7, e == std::string::npos ? std::string::npos : e - p - 7);
-        g_gen_frac = (float)atof(line.c_str());
-        size_t sp = line.find(' ');
-        if (sp != std::string::npos) g_gen_status = L_line(line.substr(sp + 1)) + "...";
+    if (!g_native.running) return;
+    {
+        std::lock_guard<std::mutex> lk(g_native.lock);
+        if (g_native.frac > 0) g_gen_frac = g_native.frac;
+        if (!g_native.label.empty()) g_gen_status = L_line(g_native.label) + "...";
     }
-    int st = plat_proc_wait(g_gen_pid, false);
-    if (st >= 0) {
-        g_gen_pid = 0;
-        g_gen_failed = st != 0;
-        g_gen_done = true;
-        g_gen_status = g_gen_failed ? strf(L("Seed generation failed. The details are in rando/%s/generate.log."), g_gen_seed.c_str())
-                                    : strf(L("Seed \"%s\" ready."), g_gen_seed.c_str());
-        size_t e = g_gen_failed ? log.rfind("\nerror ") : std::string::npos;  // (a reason the player can act on)
-        if (e != std::string::npos) g_gen_status = L_line(log.substr(e + 7, log.find('\n', e + 1) - e - 7));
-        g_scanned = false;
-        g_opts.seed[0] = 0;
-        g_opts.rng = new_rng();  // next seed: a fresh ID
-    }
+    if (!g_native.finished) return;
+    g_native.thread.join();
+    g_native.running = false;
+    rando::solve::GenerateResult r = g_native.result;
+    if (r.status == rando::solve::GenStatus::Done) finish_generation(false, strf(L("Seed \"%s\" ready."), g_gen_seed.c_str()));
+    else if (!r.player_error.empty()) finish_generation(true, L_line(r.player_error));
+    else finish_generation(true, strf(L("Seed generation failed. The details are in rando/%s/generate.log."), g_gen_seed.c_str()));
 }
 
 // ---- UI helpers (same look as the other tabs)
 static void gen_overlay(float scale) {
-    if (!g_gen_pid && !g_gen_done) return;
+    if (!gen_running() && !g_gen_done) return;
     if (!ImGui::IsPopupOpen("##gen")) ImGui::OpenPopup("##gen");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(760 * scale, 0));
@@ -608,7 +630,7 @@ static void gen_overlay(float scale) {
     static int shot_state, done_frames;
     bool test_play = false;
     if (shots) {
-        if (shot_state == 0 && g_gen_pid && g_gen_frac >= 0.3f) {
+        if (shot_state == 0 && gen_running() && g_gen_frac >= 0.3f) {
             snprintf(g_window_shot_request, sizeof g_window_shot_request, "%s_gen.png", shots);
             shot_state = 1;
         }
@@ -618,7 +640,7 @@ static void gen_overlay(float scale) {
     ImGui::TextColored(plastic_col(plastic_theme().title), "%s", g_gen_seed.c_str());
     ImGui::Separator();
     ImGui::Spacing();
-    if (g_gen_pid) {  // progress bar with the current step and elapsed time
+    if (gen_running()) {  // progress bar with the current step and elapsed time
         char over[32];
         int secs = (int)(ImGui::GetTime() - g_gen_start);
         snprintf(over, sizeof over, "%d:%02d", secs / 60, secs % 60);
@@ -704,6 +726,16 @@ static void row_door_letters(bool room_shuffle) {
     }
 }
 
+// Tarin hands over only his own item: the Escape Bottle and the Hint Sheet are added without their get scenes (read
+// when a seed's files are built: services/fs.c seed_build, rando/apply build.h rando_build_set_player)
+static void row_skip_tarin_intro(void) {
+    opt_own_next();
+    if (opt_toggle("Skip Tarin's Introduction", &g_settings.skip_tarin_intro, false,
+                   "Tarin hands over just his one item. You still start with the Escape Bottle and the Hint Sheet, "
+                   "without their messages."))
+        settings_save();
+}
+
 // ---- the categories' rows
 static void rows_general(void) {
     {  // starting items (part of the seed)
@@ -722,8 +754,13 @@ static void rows_general(void) {
                "The tunic effects stack, so with both tunics Link has double defense and double attack.");
     opt_toggle("Disable Guardian Acorns / Pieces of Power", &g_opts.no_buffs, false,
                "Disables Guardian Acorns and Pieces of Power from spawning.");
-    row_tracker();
     opt_toggle("Fast Egg", &g_opts.fast_egg, true, "First drop in the Wind Fish Egg drops you to the boss.");
+    // Global: the player's own rows, for every seed, in their own section under the seed's (user 2026-12-22: the door
+    // letters from World too). The door letters stay open here: they apply to any room shuffle seed played later.
+    opt_section("Global");
+    row_skip_tarin_intro();
+    row_tracker();
+    row_door_letters(true);
 }
 
 static void rows_goal(void) {
@@ -769,6 +806,9 @@ static void rows_items(void) {
                "gaps this can help cross that a normal Hookshot couldn't.");
     opt_toggle("Bomb Bag", &g_opts.bomb_bag, false, "You must find your bomb bag to collect and carry bombs.");
     opt_toggle("Powder Bag", &g_opts.powder_bag, false, "You must find your powder bag to collect and carry Magic Powder.");
+    if (opt_toggle("Wallet", &g_opts.wallet, false, "You must find your wallet before you can start carrying Rupees.") &&
+        g_opts.wallet)
+        g_opts.start_rupees = 0;
     static const char *traps[] = {LN("None"), LN("Few"), LN("Several"), LN("Many"), LN("Trapsanity")};
     opt_choice("Traps", &g_opts.traps, traps, 5, 1, "How many traps hide among the items.");
     opt_toggle("Chest looks match contents", &g_opts.chest_looks, false,
@@ -781,6 +821,7 @@ static void rows_items(void) {
         static const int rup[] = {0, 50, 100, 200, 300, 500, 999};
         int ri = 0;
         for (int i = 0; i < 7; i++) if (abs(rup[i] - g_opts.start_rupees) < abs(rup[ri] - g_opts.start_rupees)) ri = i;
+        if (g_opts.wallet) opt_disable_next(), ri = 0;  // (no rupees before the wallet)
         if (opt_choice("Starting rupees", &ri, rup_names, 7, 0, "Rupees in Link's wallet at the start.")) g_opts.start_rupees = rup[ri];
     }
 }
@@ -874,7 +915,6 @@ static void rows_world(float scale) {
                        "Experimental. Shuffles dungeon rooms, creating new layouts."))
             g_opts.room_shuffle = ids[i];
     }
-    row_door_letters(g_opts.room_shuffle != 0);
     opt_toggle("Shuffle instruments", &g_opts.shuffle_instruments, false,
                "The Siren Instruments are items in the pool instead of each dungeon's reward.");
     opt_toggle("Open Mabe Village", &g_opts.open_mabe, false, "Mabe Village's paths are open from the start.");
@@ -931,8 +971,9 @@ static void rows_companions(void) {
 
 static void rows_fun(void) {
     opt_toggle("Weather Cycle", &g_opts.weather_cycle, false,
-               "Adds a weather cycle, including storm and blizzard hazards.");
+               "Adds a season and weather cycle, including storm and blizzard hazards.");
     opt_toggle("Randomize music", &g_opts.randomize_music, false, "Shuffles the game's music.");
+    opt_toggle("One-hit KO", &g_opts.ohko, false, "One hit and Link is down, no matter how many hearts he has. The Gameplay setting can't turn it off in this seed.");
     opt_toggle("Randomize Cosmetics", &g_opts.random_cosmetics, false, "Randomizes cosmetics to the seed.");
     opt_toggle("Randomized Game Environments", &g_opts.environments, false,
                "The game has many built-in room shaders, like the desert, the Egg and the Mysterious Woods, some of them "
@@ -1090,7 +1131,7 @@ static const OptName kOptNames[] = {  // (names the built-in presets use; inv: t
     {"enemy_minibosses", &GenOpts::enemy_minibosses}, {"miniboss_freq", nullptr, &GenOpts::miniboss_freq},
     {"boss_souls", &GenOpts::boss_souls}, {"miniboss_souls", &GenOpts::miniboss_souls}, {"no_buffs", &GenOpts::no_buffs},
     {"hints", &GenOpts::hints}, {"chest_looks", &GenOpts::chest_looks}, 
-    {"rocks", &GenOpts::rocks},
+    {"rocks", &GenOpts::rocks}, {"wallet", &GenOpts::wallet},
 };
 static const OptName *opt_by_name(const char *n) {
     for (const OptName &o : kOptNames) if (!strcmp(o.name, n)) return &o;
@@ -1107,8 +1148,8 @@ static const std::vector<Builtin> &builtins(void) {
         {"start_mambo", {1, 1, 1, 0}},
         {"steal_without_sword", {1, 0, 0, 0}},
         {"dungeon_items", {3, 0, 0, 0}}, {"compass_differs", {0, 0, 0, 0}}, {"keysanity", {0, 0, 2, 3}},
-        {"bomb_bag", {0, 0, 1, 1}}, {"powder_bag", {0, 0, 1, 1}}, {"traps", {0, 1, 2, 3}}, {"seashells", {2, 2, 3, 5}},
-        {"start_rupees", {200, 0, 0, 0}}, {"hints", {1, 1, 1, 0}}, {"chest_looks", {1, 1, 0, 0}},
+        {"bomb_bag", {0, 0, 1, 1}}, {"powder_bag", {0, 0, 1, 1}}, {"traps", {0, 1, 2, 4}}, {"seashells", {2, 2, 3, 5}},
+        {"wallet", {0, 0, 1, 1}}, {"start_rupees", {200, 0, 0, 0}}, {"hints", {1, 1, 1, 0}}, {"chest_looks", {1, 1, 0, 0}},
         {"bushes", {0, 0, 0, 1}}, {"digs", {0, 0, 0, 1}}, {"rocks", {0, 0, 0, 1}}, {"shellsanity", {0, 0, 0, 1}},
         {"apples", {0, 0, 0, 1}}, {"pots", {0, 0, 0, 1}}, {"shopsanity", {0, 0, 2, 2}}, {"stealing", {1, 1, 1, 0}},
         {"trendsanity", {0, 0, 0, 1}}, {"fishing", {0, 0, 0, 1}}, {"rapids", {0, 0, 0, 1}}, {"dampe", {0, 0, 0, 1}},
@@ -1565,7 +1606,7 @@ extern "C" void rando_tab_draw(float scale) {
     static int cat_frames;  // (test) <frames>: each category in turn, that many frames each (screenshot series)
     if (cat_cycle > 0 && cat_frames++ % cat_cycle == 0) g_cat = cat_frames / cat_cycle % N_CAT;
 
-    bool busy = g_gen_pid || g_gen_done;  // the generation overlay is up: the whole panel is greyed out under it
+    bool busy = gen_running() || g_gen_done;  // the generation overlay is up: the whole panel is greyed out under it
     // (the start screen: no game loaded, nothing playing - and the seed's patches mustn't be applied yet)
     const char *active = !g_start_screen && rando_seed_dir() ? rando_seed_dir() + 6 : NULL;
     if (active && !g_full && !busy) {
@@ -1636,7 +1677,7 @@ extern "C" void rando_tab_draw(float scale) {
         static std::string id_msg;
         if (!g_opts.rng) g_opts.rng = new_rng();
         if (!opt_text_editing("Seed ID")) seed_id_encode(g_opts, idbuf, sizeof idbuf);
-        std::string d = L("Enter a shared seed ID to load its options. The same ID on the same LAS Recomp version always "
+        std::string d = L("Enter a shared seed ID to load its options. The same ID on the same ReAwakening version always "
                           "makes the same seed.");
         if (!id_msg.empty()) d += std::string("\n\n") + L(id_msg.c_str());
         if (opt_text("Seed ID", idbuf, sizeof idbuf, "", d.c_str())) {

@@ -1,8 +1,8 @@
 SDL 3
-  Version:  3.4.18 (Windows, macOS), 3.4.16 (Linux, Android)
+  Version:  3.4.18 (Windows, macOS, iOS), 3.4.16 (Linux, Android)
   License:  zlib
   Source:   https://github.com/libsdl-org/SDL/releases/tag/release-3.4.18, https://github.com/libsdl-org/SDL/releases/tag/release-3.4.16
-  Packages: Windows, macOS, Linux, Android
+  Packages: Windows, macOS, Linux, Android, iOS
 
 ----- LICENSE.txt (3.4.18) -----
 

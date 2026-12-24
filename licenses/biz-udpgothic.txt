@@ -2,7 +2,7 @@ BIZ UDPGothic font (Regular)
   Version:  1.05 (Google Fonts)
   License:  SIL Open Font License 1.1
   Source:   https://github.com/googlefonts/morisawa-biz-ud-gothic
-  Packages: Linux, Android
+  Packages: Linux, Android, iOS
 
 ----- OFL.txt -----
 

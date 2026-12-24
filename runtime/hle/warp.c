@@ -6,7 +6,7 @@
 // performs the transition when it sees the pending request.
 //
 // R registers itself with its parent while a level loads (`str xR, [x8, #0x1c0]` at main+0x80c464 /
-// main+0x80d718); tools/patches.py hooks those stores to tell us where R is. A warp then writes the same
+// main+0x80d718); runtime/gen/patches.cpp hooks those stores to tell us where R is. A warp then writes the same
 // fields main+0x81b950 writes, from the presenter's per-frame callback.
 #include "../game_addresses.h"
 #include <math.h>
@@ -782,9 +782,11 @@ void give_item_tick(Cpu *c, uint64_t frame) {
     { extern void weather_player_tick(Cpu *, uint64_t frame); weather_player_tick(c, frame); }  // (after doorjump: Link found)
     { extern void pot_regrow_tick(uint64_t frame); pot_regrow_tick(frame); }  // (after doorjump: Link found)
     { extern void souls_tick(uint64_t frame); souls_tick(frame); }  // (boss / mini-boss souls: runtime/hle/souls.c)
+    { extern void achievements_live_tick(uint64_t frame); achievements_live_tick(frame); }  // (after doorjump: Link found)
     { extern void triforce_tick(void); triforce_tick(); }  // (Triforce hunt: the get message's flags, triforce.c)
     { extern void hookshot_tour_tick(uint64_t frame); hookshot_tour_tick(frame); }
     { extern void flags_ext_tick(void); flags_ext_tick(); }  // (game thread: flag gets / sets happen here too)
+    { extern void wallet_tick(void); wallet_tick(); }  // (after flags_ext_tick: a loaded save's wallet flag; wallet.c)
     { extern void enemy_stairs_tick(void); enemy_stairs_tick(); }  // (after it: Armos stairs flags, enemy_random.c)
     { extern void rt_powder_flag_tick(void); rt_powder_flag_tick(); }  // (found powder: keysanity.c)
     { extern void silent_pickups_tick(uint64_t); silent_pickups_tick(frame); }  // (a silent Heart Container's refill)

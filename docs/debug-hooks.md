@@ -1,6 +1,6 @@
 # Debug and test hooks
 
-LAS Recomp reads a set of `LARECOMP_*` environment variables. They are for development and testing, not for players:
+ReAwakening reads a set of `LARECOMP_*` environment variables. They are for development and testing, not for players:
 scripted test runs, screenshots, warps, logging, and A/B switches for renderer and timing code. Most are read once, at
 startup or at first use, so set them before launching. Hooks that take a frame number act at that presented frame
 (the count starts at 0 when the app starts and goes on across in-game reboots).
@@ -23,6 +23,48 @@ Put a copy of a save in `build/testsave/save_0/` first (`savedata0.bin`), so the
 `tools/shot.sh <frame> [max seconds]` runs `./build/lasrecomp extracted` with your `LARECOMP_*` variables, saves the
 window at that frame to `build/window.png` and exits.
 
+## Command line
+
+For launchers and scripts. Every option except the one-shot ones (`--prepare`, `--list-settings`, `--help`,
+`--version`) also works as an environment variable, which restarts keep (an update, a data folder move).
+
+| Option | Variable | What it does |
+|---|---|---|
+| `--play` | `LARECOMP_PLAY=1` | Skip the start screen and start the game. Shaders are still prepared first; if that takes more than a moment (the first start), the start screen shows its progress bar and then plays. |
+| `--data-dir <folder>` | `LARECOMP_DATA_ROOT` | Use this folder for game files, saves, seeds, settings and caches this run. It comes before every other rule (`runtime/paths.h`), writes no `data_root.txt`, and Settings > System > Data folder can't move it. |
+| `--new-data-dir <folder>` | `LARECOMP_NEW_DATA_DIR` | Where to keep the data when ReAwakening has none yet (a launcher's game folder). If that folder already has data, it's used. If the usual data folder has data, that one is kept, so a player who played before keeps everything. |
+| `--game-files <folder>` | `LARECOMP_GAME_FILES` | Use the extracted game files in that folder. If the data folder already has that version set up, the game starts. If not, the start screen sets them up (copy, game code build, shaders) and then plays. |
+| `--prepare` | | The setup without a window, then exit: the game files from `--game-files` if needed, the game code, the shaders. Prints `progress <0-1> <step>` lines on stdout and exits 0 when the game is ready to play. On a failure it prints `error <why>` and exits 1 (details in the log). Stopped (SIGINT / SIGTERM): exits 3; the finished game code pieces are kept, so the next run goes on from there. |
+| `--fullscreen` / `--windowed` | | Start fullscreen or in a window this run. Short for `--set fullscreen=1` / `--set fullscreen=0`. |
+| `--set <key>=<value>` | `LARECOMP_SET="key=value;key=value"` | Any `larecomp.ini` setting for this run only. Repeatable; the last one for a key wins. It isn't saved: the file keeps its own value, unless you change that setting in the menu during the run. Unknown keys are ignored with a line in the log. |
+| `--list-settings` | | Print the settings as `larecomp.ini` lines (the data folder's file plus this run's `--set`) and exit. |
+| `--no-update-check` | `LARECOMP_NO_UPDATE_CHECK=1` | No update check and no update this run. |
+| `--version`, `--help` | | Print and exit. |
+
+Printed output goes to stdout, also when it's a file or pipe. On Windows the exe is a GUI program: output goes to its
+stdout when one was handed to it (a redirect, a pipe, a launcher capturing it), else to the console it was started from,
+else to a message box. PowerShell doesn't wait for a GUI program: pipe it (`.\lasrecomp.exe --version | Out-String`) or
+use `Start-Process -Wait`.
+
+Started by RecompLauncher (`RECOMPLAUNCHER=1` is set), there is no update check (the launcher installs updates), and
+`RECOMPLAUNCHER_MODE=bigpicture` starts fullscreen unless the command line says `--windowed`. The log is written as
+for any start (`lasrecomp.log`: next to the exe on Windows, in the data folder on Linux), and its lines also go to the
+stderr the launcher captures.
+
+The Windows zip, the AppImage (at its root) and the Linux tarball carry `recomplauncher.json`
+(`tools/recomplauncher.json`), RecompLauncher's profile: it asks for the extracted game files, runs `--prepare` on
+them, starts the game, and shows a few video settings and the choice of start screen or straight into the game. Both
+pass `--new-data-dir` with the game's install folder: a new player's data goes there, and a player who already has data
+(an earlier install, or ReAwakening played without the launcher) keeps it where it is. The profile lists both places for
+saves, settings and logs. Not in the macOS .dmg.
+
+Example: a launcher that keeps everything in its own folder.
+
+```sh
+lasrecomp --prepare --data-dir ~/Games/LAS --game-files ~/Games/LAS-files   # once: set up, exit 0
+lasrecomp --play --data-dir ~/Games/LAS --no-update-check --set resolution=2
+```
+
 ## Running and test runs
 
 | Variable | Values | What it does |
@@ -32,7 +74,7 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_LAUNCHER_AUTOPLAY` | 1, `once` | Press PLAY on the start screen at once. `once`: only the first time, so a "Title screen" reboot stays on the start screen. |
 | `LARECOMP_LAUNCHER_PLAY_AT` | seconds | Press PLAY on the start screen that many seconds in. |
 | `LARECOMP_LAUNCHER_KEYS` | `frame:key,...` | Press keys on the start screen at those frames (`left right up down enter esc`, controller `pl pr pu pd pa pb`, or `b.<button>` with a larecomp.ini button name such as `b.north` or `b.rtrigger`: a real controller event that goes through LAS Menu). The log names the RANDOMIZER row's choice when it changes. |
-| `LARECOMP_NO_UPDATE_CHECK` | 1 | Skip the update check on the start screen. |
+| `LARECOMP_NO_UPDATE_CHECK` | 1 | No update check (start screen, Sparkle) and no update. Same as `--no-update-check`. |
 | `LARECOMP_INPUT` | script (see below) | Scripted controller input for player 1. Also skips the start screen and blocks your own input. |
 | `LARECOMP_NO_USER_INPUT` | 0 / 1 | Ignore keyboard, mouse and controllers. On by default when a scripted input hook is set; `0` lets your input through during a scripted run. |
 | `LARECOMP_HOST_INPUT` | script (see below) | Scripted host input that goes through the bindings and menus like a player's: keys, controller buttons, typing, mouse, window resize, screenshots. |
@@ -41,13 +83,16 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_PAD_TYPE` | `xbox`, `playstation` (or `ps`), other = Nintendo | Pretend the controller is of this family (button labels and confirm/back layout). |
 | `LARECOMP_SAVE_DIR` | folder | Use this folder for save slots (`save_0/savedata0.bin` ...) instead of the normal save folder. Test runs should always set it to a scratch copy. |
 | `LARECOMP_SETTINGS` | file path | Use this settings file instead of `larecomp.ini`, so test runs never change the player's settings. |
-| `LARECOMP_DATA_ROOT` | folder | Use this folder as the data folder (game files copy, settings, saves, caches). |
+| `LARECOMP_DATA_ROOT` | folder | Use this folder as the data folder (game files copy, settings, saves, caches). Same as `--data-dir`. |
 | `LARECOMP_NO_AUDIO` | 1 / 0 | No audio output at all (game and menu sounds). `0` keeps sound. |
 | `LARECOMP_NO_MOVIE_AUDIO` | 1 | Play movies without their audio track. |
 | `LARECOMP_WINDOW` | `WxH` | Window size in points (default: the remembered size, else 1280x720). Also stops fullscreen. |
 | `LARECOMP_WINDOW_POS` | `x,y` | Window position. |
 | `LARECOMP_HIDDEN` | 1 | Never show the window: renders off screen without taking focus. The game also keeps running when unfocused. |
 | `LARECOMP_SCALE` | number | Force the render height in units of 1080 lines (`0.5` = 540 lines, `1` = 1080, `2` = 2160). Overrides the resolution setting. |
+| `LARECOMP_SHARP_UI` | 0 / 1 | `0`: draw the HUD, text and menus at the render resolution, as before. By default they are drawn at the window's size whenever the game image is enlarged. |
+| `LARECOMP_SHARP_TEXT` | 0 | Text from the game's own 42 pixel glyphs and pane-sized textures at any output size, as before. By default panes with a shadow or a mask are drawn at the window's resolution above 1080p, and glyphs at twice the size from 1620 lines on. The log has a `[text]` line for each. |
+| `LARECOMP_PRESENT_AREA` | 0 | Downscale with one bilinear tap again (as before the area average) when the game renders larger than the window. For A/B shots. |
 | `LARECOMP_WINDOW_SHOT` | frame | Save the final window image (game and menus) at that frame. |
 | `LARECOMP_SHOT_PATH` | file path | Where `LARECOMP_WINDOW_SHOT` (and the start screen shot) is saved. Default `build/window.png`. |
 | `LARECOMP_EXIT_AFTER_SHOT` | 1 | Exit right after the `LARECOMP_WINDOW_SHOT` image is saved. |
@@ -98,6 +143,7 @@ Comma-separated entries, each starting with a frame:
 
 | Variable | Values | What it does |
 |---|---|---|
+| `--load-save` / `LARECOMP_LOAD_SAVE` | `1`-`4` or a save file path | Boot straight into a save (see below). |
 | `LARECOMP_WARP_AT` | `frame:level:locator,...` (see below) | Warp to that level and spawn point at each frame. |
 | `LARECOMP_WARP_ON_LOAD` | `level:locator` | Warp once, about a second after a save is loaded. |
 | `LARECOMP_WARP_MENU_PICK` | text | Warp through the menu's warp tab to the first place whose name matches the text. |
@@ -105,12 +151,41 @@ Comma-separated entries, each starting with a frame:
 | `LARECOMP_PLACE_Y` | number | With `LARECOMP_PLACE`: also set the height. |
 | `LARECOMP_DOORJUMP_TEST` | `frame:cell:side[:centre[:floor]]` | Put Link inside a dungeon doorway to test a door jump; 300 frames later log which cell he is in. See `tools/doorjump_test.sh`. |
 | `LARECOMP_GIVE_ITEM` | `frame:id:count:index[:equip],...` | Give items through the game's own add-item function at that frame. |
+| `LARECOMP_POKE_SAVE` | `off=val[@frame],...` (hex offset and value) | Write live-save bytes once each, after that frame (default 2600). |
+| `LARECOMP_POKE_SAVE_AT` | frame | With `LARECOMP_POKE_SAVE`: the default frame instead of 2600. |
 | `LARECOMP_SET_FLAGS` | `i,j,...` or `i@frame` | Force those event flags (0-2047) on in the loaded save, optionally from a frame on. |
 | `LARECOMP_CHEATS` | any of `hearts,ammo,rupees` | Turn those cheats on for this run (not saved). |
 | `LARECOMP_RANDO_SEED` | seed folder name | Play this randomizer seed (`rando/<name>/`) instead of the one in the settings. Saves go to the seed's own folder unless `LARECOMP_SAVE_DIR` is set. |
 | `LARECOMP_RANDO_ID` | seed ID | Open the randomizer tab with that seed ID's options. |
 | `LARECOMP_RANDO_GEN_TEST` | `1` or `name[:seed ID]` | Generate a seed as soon as the randomizer tab is shown. |
-| `LARECOMP_RANDO_GEN` | file path | Use this seed generator program instead of the bundled one. |
+| `LARECOMP_RANDO_GEN_SHOTS` | file name prefix | With `LARECOMP_RANDO_GEN_TEST`: save `<prefix>_gen.png` while the seed is being made and `<prefix>_done.png` when it's ready, then press Play Now. |
+| `LARECOMP_RANDO_CAT` | category name | Open the randomizer tab on that category (`Seeds`, `Presets`, `General`, `Goal`, `Items`, ...). |
+| `LARECOMP_RANDO_CAT_CYCLE` | frames | Show each randomizer category in turn, that many frames each (for screenshot series). |
+| `LARECOMP_RANDO_SEED_OPEN` | seed folder name | Open the randomizer tab's Seeds category with that seed selected. |
+| `LARECOMP_RANDO_BUILD` | `0` | Don't build the seed's game files in memory: take them from the seed folder, as for seeds made before `seed.json` (A/B checks). |
+| `LARECOMP_RANDO_DEFER` | `0` | Build every file the seed changes when it loads and keep them all, instead of building dungeon room shuffle's texture banks when the game reads them (A/B checks of memory and load time). |
+
+### Loading a save from the command line
+
+```sh
+./build/lasrecomp extracted --load-save 2                       # file 2 of the file select
+./build/lasrecomp extracted --load-save ~/Downloads/savedata0.bin   # a save file from elsewhere
+```
+
+Skips the start screen, the title and the file select, and loads the save the game's own way: it presses what a
+player would (A on the opening, L + R on the title, the file, A on "load this file?"), so the game lands where that
+save puts you, with its flags and its seed. Combine with `LARECOMP_WARP_ON_LOAD` to go somewhere from there.
+
+- `1`-`4`: the file as numbered on the file select (1-3 the diaries, 4 the autosave, `savedata0-3.bin`) in the save
+  folder of the game being started: the selected randomizer seed's, or the vanilla one (`LARECOMP_SAVE_DIR` and
+  `LARECOMP_RANDO_SEED` apply as usual).
+- A path: the file is copied (with its `.flagsx` file, if there is one) into a scratch save folder, `load_save/` in the
+  data folder, and loaded as file 1. The game saves there for the rest of the session, so your own saves are never
+  read or written. A path inside a seed's folder (`rando/<seed>/save/...`) plays that seed. For a save from someone
+  else's randomizer seed, put their seed folder in `rando/` and set `LARECOMP_RANDO_SEED`.
+- The file is checked first (size, version, checksums). A missing or damaged one gives one line in the log and on
+  the terminal, and the app starts as it would without the option.
+- `lasrecomp.log` lines start with `[loadsave]`: which file, and when it is in play.
 
 ### LARECOMP_WARP_AT format
 
@@ -143,17 +218,29 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_HINT_SHEET` | 0 / 1 | Force the Hint Sheet on or off. |
 | `LARECOMP_ENEMY_RANDOM` | 0 | Turn a seed's enemy randomizer off. |
 | `LARECOMP_NICE_BOMBS` | 0 | Keep the game's one bomb at a time in a randomizer seed. |
-| `LARECOMP_WEATHER` | `off`, `rain`, `snow`, `storm`, `blizzard`, `random` | Override the weather setting. |
-| `LARECOMP_WEATHER_CYCLE` | 0 / 1 | Turn the weather cycle on. |
+| `LARECOMP_WEATHER` | `off`, `rain`, `snow`, `storm`, `blizzard`, `random`, `on` | Override the weather setting (`on`: the season's weather). |
+| `LARECOMP_WEATHER_CYCLE` | 0 / 1 | Turn the seed's weather cycle on. |
 | `LARECOMP_WEATHER_CYCLE_START` | `rain`, `snow`, `storm`, `blizzard` | A new weather cycle starts with this weather, 20 seconds before the next change. |
 | `LARECOMP_WEATHER_CYCLE_SPEED` | multiplier | Run the weather cycle's clock this many times faster. |
+| `LARECOMP_SEASON` | `cycle` | Turn Season: Cycle on (the seasons go round as you play). |
+| `LARECOMP_SEASON_START` | `spring`, `summer`, `autumn`, `winter` | A save without a season file starts in this season, 20 seconds before the next change. |
+| `LARECOMP_SEASON_SPEED` | multiplier | Run the season clock this many times faster. |
+| `LARECOMP_SEASON_LENGTH` | seconds | Each season lasts this long instead of 15 minutes (the 20-second fade stays). |
 | `LARECOMP_WEATHER_HARM` | 1 | Lightning shocks Link outside a Weather Cycle seed too. |
 | `LARECOMP_WEATHER_PUSH` | 1 | Blizzard wind pushes Link outside a Weather Cycle seed too. |
 | `LARECOMP_MENU_AT` | frame | Open the overlay menu at that frame. |
 | `LARECOMP_MENU_TAB` | page number | The page the overlay menu opens on: `2` Save Editor, `3` Randomizer, `4` Warp, `5` Cheats, `7` Cosmetics, `9` Quit, `10` Reset. Other numbers open Settings on that tab (`0` Video, `1` Audio, `6` Gameplay, `8` Controls, `11` General). |
-| `LARECOMP_MENU_BAR` | entry number | Open the menu bar alone, its cursor on that entry: `0` Settings, `1` Cosmetics, `2` Randomizer, `3` Warp, `4` Save Editor, `5` Cheats, `6` Reset, `7` Quit, `8` the close button. |
+| `LARECOMP_MENU_BAR` | entry number | Open the menu bar alone, its cursor on that entry: `0` Settings, `1` Cosmetics, `2` Randomizer, `3` Warp, `4` Save Editor, `5` Achievements, `6` Cheats, `7` Reset, `8` Quit, `9` the close button. |
 | `LARECOMP_TOUCH_SHOW_INPUT` | 0 / 1 | iPhone, iPad and Android: show scripted input (`LARECOMP_INPUT`) on the touch controls, the buttons lit and the stick moved. |
 | `LARECOMP_UPDATE_TAGS` | `tag,tag,...` | The update check sees these release tags instead of asking GitHub (no network). |
+| `LARECOMP_UPDATE_JSON` | file | The update check reads this saved releases list instead of asking GitHub (the update dialog's changelog too). |
+| `LARECOMP_UPDATE_OPEN` | `1` / `update` | The update dialog opens as soon as the update check finds one; `update` also presses Update. |
+| `LARECOMP_UPDATE_URL` | URL | Update downloads `<URL>/<tag>/update-<platform>.txt` and the file it names from here instead of GitHub (`http://127.0.0.1:...`, `file:///...`). |
+| `LARECOMP_UPDATE_KEY` | 64 hex | With `LARECOMP_UPDATE_URL`: the public key manifests are checked with (a test key; `tools/update_sign.cpp keygen`). |
+| `LARECOMP_UPDATE_APP` | folder | Windows: the app folder Update replaces files in (default: the exe's). Linux updates `$APPIMAGE`. |
+| `LARECOMP_UPDATE_NO_RESTART` | `1` | After Update installs (or rolls back), quit instead of starting the app again. |
+| `LARECOMP_SPARKLE_FEED` | URL | macOS: Sparkle reads this appcast instead of the build's, and runs even in builds whose channel has no Update yet. |
+| `LARECOMP_SPARKLE_AUTOINSTALL` | `1` | macOS: an update Sparkle downloaded installs at once and the app restarts, as its Install and Relaunch button does (no window to click). |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
 
 ## Logging and diagnostics
@@ -170,8 +257,12 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |
 | `LARECOMP_LOG_FLAGS` | 1 | Log event flag changes in the loaded save. |
+| `LARECOMP_ACH_LIVE_LOG` | 1 | Log the live achievement tracker: each room Link enters (level, cell, health), each hit, the file's death count, and why a rule whose flag came on was not earned. Also the event challenges: each watched enemy defeated, the swamp attempt and what spoiled it, Bomb Arrows in Master Stalfos's room. |
+| `LARECOMP_ACH_PROBE` | 1 | Log the level's placed enemies: first seen (key, class, hit points, state machine), hit point and state changes, and when each leaves the actor list. |
+| `LARECOMP_ACH_KILL` | `frame:key,...` (key in hex) | Remove those placed actors through the game's own kill at that frame (tests the event challenges). |
 | `LARECOMP_LOG_INTERVAL` | 1 | Log each change of the game's present interval (its 60 / 30 fps mode). |
 | `LARECOMP_LOG_DYNRES` | 1 | Log every dynamic resolution decision, not only the steps. |
+| `LARECOMP_LOG_SHARP_UI` | 1 | Log every frame's sharp UI step (the scene upscaled before the HUD) and the sizes it goes by. |
 | `LARECOMP_LOG_WEATHER` | 1 | Log the weather cycle's clock stopping and going on. |
 | `LARECOMP_LOG_TRACKER` | 1 | Log the Tracker's state for each check, and what the ones out of reach still need, once after each update. |
 | `LARECOMP_METAL_HUD` | 1 | Mac, iPhone and iPad. Set by the app itself when it starts with the Metal HUD setting on; not needed by hand. |
@@ -183,6 +274,20 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_DUMP_SHADERS` | 1 | Write each program's game shader code to `build/shaders/` (Metal). |
 | `LARECOMP_SAVE_MSL` | 1 | Write translated shaders to `build/msl/` (Metal) or `build/glsl/` (Vulkan), with the source pc as comments. |
 | `LARECOMP_HLE_SKIP` | text | Turn off the host replacement of game functions whose name contains this text. |
+
+### Crash reports
+
+Only in builds made with `CRASH_REPORTS=1` (release and nightly CI with the `SENTRY_DSN` secret; locally `make
+deps-sentry` first). See `runtime/crashreport.cpp`.
+
+| Variable | Values | What it does |
+|---|---|---|
+| `LARECOMP_SENTRY_DSN` | DSN | Report to this project instead of the build's (a `CRASH_REPORTS=1` build without a DSN reports only with this). |
+| `LARECOMP_SENTRY_ENABLED` | 0 | No crash reporting this run. |
+| `LARECOMP_SENTRY_DEBUG` | 1 | sentry-native's own log lines in the log. |
+| `LARECOMP_SENTRY_ENVIRONMENT` | name | The reports' environment instead of the build's (`release`, `nightly`, `development`). |
+| `LARECOMP_CRASH_TEST` | `segv`, `abort` or `fatal`, then `:<seconds>` | Crash on purpose after that many seconds (default 5), to test the whole path. |
+| `LARECOMP_CRASH_CONSENT_TEST` | `enable` / `disable` | Press that button in the consent window a moment after it opens. |
 
 ## Rendering (shared)
 
@@ -210,6 +315,8 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_FRAME_CLEAR` | 1 (Vulkan: 0 / 1) | Don't clear scene render targets at their first use each frame. On Vulkan the default is no clears on integrated GPUs. |
 | `LARECOMP_TEX_FULLHASH` | 1 | Hash every texture in full each time instead of the faster partial checks. |
 | `LARECOMP_NO_WIDESCREEN` | 1 | Turn the widescreen view off (16:9 framing everywhere). |
+| `LARECOMP_HUD_EDGES` | 1 | The game's HUD at the window's edges, as Video > HUD = At edges. |
+| `LARECOMP_NO_HUD_CORNERS` | 1 | Keep the game's HUD in the centred 16:9 box, whatever Video > HUD says. |
 | `LARECOMP_NO_PAUSE_FILL` | 1 | Keep the pause screen's backdrop in the 16:9 box on other window shapes (the game shows around it). |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 
@@ -233,6 +340,10 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_GPU` | index | Use this GPU (the index from the `[vk] gpu N:` log lines) instead of the first discrete one. |
+| `LARECOMP_VK_API` | `1.1`, `1.2` | Android: use a newer driver as that Vulkan version, with extensions for the rest (tests the path of older drivers). |
+| `LARECOMP_VK_DEMOTE` | 0 | Android, a driver used as Vulkan 1.1 or 1.2: leave a shader's `discard` as it is there (the pixel ends) instead of a demote (#1022). |
+| `LARECOMP_VK_SYNC2` | 0 | Android: Vulkan 1.0's barriers and submissions instead of synchronization2, as on drivers without it. |
+| `LARECOMP_VK_EDS` | 0 | Android: depth, stencil and rasterizer state in each pipeline instead of set per draw, as on drivers without extended dynamic state. |
 | `LARECOMP_VK_PIPELINE_CACHE` | 0 | Start with an empty Vulkan pipeline cache (the saved one is written over as usual). The Android emulator hangs loading a large one. |
 | `LARECOMP_VK_VALIDATION` | 1 | Turn the Khronos validation layer on (it must be installed) and log its warnings and errors (first 500). |
 | `LARECOMP_VK_VALIDATION_STOP` | 1 | As `LARECOMP_VK_VALIDATION`, and exit at the first validation error. |
@@ -242,6 +353,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_PUSH_CB` | 0 / 1 | Hot constant buffer words as push constants. Default on for Mali and Adreno. |
 | `LARECOMP_VK_INLINE_C1` | 0 / 1 | Inline constant buffer 1 into shaders. Default on for Mali and Adreno. |
 | `LARECOMP_VK_SPLIT_BARRIER` | 0 / 1 | Split pass barriers. Default on for Mali. |
+| `LARECOMP_VK_ZERO_BINDING` | 16 | Put unbound vertex attributes' constant stream in binding 16 on any driver. By default a driver that allows only 16 vertex input bindings (`maxVertexInputBindings`, MaliSX2 0.7.0) gets it in the highest binding each draw leaves free. |
 | `LARECOMP_VK_STACK_ARRAYS` | 0 / 1 | Shader branch stacks as arrays (1) or variables (0). Default variables on Intel, arrays elsewhere. |
 | `LARECOMP_VK_PLACEHOLDER_COLOR` | 0 / 1 | Add a placeholder colour attachment to depth-only passes. Default on for Intel. |
 | `LARECOMP_VK_HEAP_DMABUF` | 0 / 1 | Guest heap as driver memory (Linux). Default on for RADV and PanVK. |
@@ -284,6 +396,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_INTERP_HZ` | Hz | Use this display refresh rate for frame generation instead of the one reported. |
 | `LARECOMP_PCORE` | 0 | Linux / Windows: no pinning to performance cores. |
 | `LARECOMP_PCORE_GUEST` | 0 | Linux: let game threads run on all cores. |
+| `LARECOMP_AVX512` | 0 | x86-64: the plain loops also on a CPU with AVX-512 (`runtime/avx512.h`; the results are the same). The log's `[info]` line says `AVX-512` when it's used. |
 | `LARECOMP_THREAD_QOS` | 0 | macOS: don't raise game threads' QoS class. |
 
 ## Game-code build
@@ -294,7 +407,6 @@ the start screen's setup otherwise).
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_GAME_LIB` | file path | Load the game code library from this path first. |
-| `LARECOMP_GEN` | file path | Code generator to use instead of the bundled `lasgen`. |
 | `LARECOMP_CC` | file path | Compiler to use instead of the bundled zig. |
 | `LARECOMP_GUEST_BASE` | hex address | Builds with `DYN_BASE=1` only: start the guest window here (4 GB aligned, ending below 2^39). Without it a desktop `DYN_BASE` build uses `0x7100000000`, so the game runs away from its own addresses. iOS (always `DYN_BASE`) ignores it: the window goes into a free gap found at start-up, 1 GB aligned (`plat_place_guest`). |
 
@@ -304,7 +416,6 @@ Read by scripts in `tools/`, not by the app.
 
 | Variable | Values | What it does |
 |---|---|---|
-| `LARECOMP_ROMFS` | folder | The extracted game's romfs folder, for the Python tests that read game files (`test_field_regions.py`, `test_room_crossing.py`, `test_room_ledges.py`). |
 | `LARECOMP_MIN_FREE_GB` | GB | `tools/game_slot.sh`: free memory to wait for before a test copy starts (default 10). |
 
 Narrow one-off probes (memory dumps and watches at fixed addresses, single-shader skips, per-feature tuning, menu

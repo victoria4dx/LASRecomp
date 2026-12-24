@@ -2,7 +2,7 @@ SMAA
   Version:  2013 (repository master)
   License:  MIT
   Source:   https://github.com/iryoku/smaa
-  Packages: Windows, macOS, Linux, Android
+  Packages: Windows, macOS, Linux, Android, iOS
   Notes:    Shader and lookup textures, built into the executable (third_party/smaa).
 
 ----- LICENSE.txt -----

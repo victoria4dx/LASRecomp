@@ -1,4 +1,4 @@
-// Link's Awakening 1.0.0: patch sites and targets used by tools/patches.py and the runtime.
+// Link's Awakening 1.0.0: patch sites and targets used by runtime/gen/patches.cpp and the runtime.
 // Keep values literal hex: tools/game_addresses.py reads this same file. Every game version has the same names.
 // These are guest addresses, not host pointers. Object field offsets remain with their structures.
 // An X-macro list (no include guard): included with GA_ADDR(name, value) defined (runtime/game_addresses.h).
@@ -66,6 +66,7 @@ GA_ADDR(GAME_DYNRES_INIT_SITE,            0x700107cc68)
 GA_ADDR(DIG_HOLE_SITE,                    0x7000ddc5cc)
 GA_ADDR(HOLE_CAP_SITES_0,                 0x7000d22d30)
 GA_ADDR(HOLE_CAP_SITES_1,                 0x7000d22dc0)
+GA_ADDR(TREE_BONK_SITE,                   0x7000cb04f0)
 GA_ADDR(BOTTLE3_USE_SITE,                 0x7000d50f0c)
 GA_ADDR(BOTTLE1_USE_SITE,                 0x7000d5116c)
 GA_ADDR(EQUIP_Y_TEST_SITES_0,              0x7000d50e94)
@@ -162,3 +163,18 @@ GA_ADDR(EFFECT_BONE_SITE,                 0x7000e44d78)
 GA_ADDR(EFFECT_BONE_SKIP,                 0x7000e443fc)
 GA_ADDR(TEXT_RATE_SITE,                   0x7000f53cc0)
 GA_ADDR(TEXT_SNAP_SITE,                   0x7000f53568)
+GA_ADDR(MSG_LABEL_SITE,                   0x70010aaf5c)
+GA_ADDR(BGM_PLAY_SITE,                    0x700009fd60)
+GA_ADDR(CUCCO_ATTACK_SITE,                0x700097d384)
+
+// Arabic text layout and glyph cache
+GA_ADDR(ARABIC_READ_SITE,                0x700111b8ac)
+GA_ADDR(ARABIC_GLYPH_SITE,               0x70011262ac)
+GA_ADDR(ARABIC_PRINT_SITE,               0x7001125b10)
+GA_ADDR(ARABIC_PRINT_LINES_SITE,         0x7001125b94)
+GA_ADDR(ARABIC_BEGIN_SITE,               0x7001171b78)
+GA_ADDR(ARABIC_END_LINES_SITE,           0x7001171ba0)
+GA_ADDR(ARABIC_END_SITE,                 0x7001171bec)
+GA_ADDR(ARABIC_REGISTER_SITE,            0x700111ed6c)
+GA_ADDR(ARABIC_REGISTER_UTF8_SITE,       0x700111ed28)
+GA_ADDR(ARABIC_BULK_SITE,                0x7001121210)

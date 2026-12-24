@@ -17,7 +17,8 @@ with tempfile.TemporaryDirectory() as directory:
     cases = [(setting, {}, code) for setting, code in
              [('zh-CN', 'zh-Hans'), ('zh-TW', 'zh-Hant'), ('zh-Hans', 'zh-Hans'),
               ('zh-Hant', 'zh-Hant'), ('en-US', 'en-US'), ('ja', 'ja'), ('unknown', 'en-US'),
-              ('pt-BR', 'en-US')]]
+              ('pt-BR', 'en-US'), ('es', 'es'), ('es-419', 'es-419'), ('en-GB', 'en-GB'), ('fr', 'fr'),
+              ('fr-CA', 'fr-CA')]]
     if sys.platform.startswith('linux'):
         for locale in ['zh_CN.UTF-8', 'zh_SG.UTF-8', 'zh-Hans', 'zh-Hans-HK', 'zh_Hans_CN', 'zh']:
             cases.append(('auto', {'LC_ALL': locale}, 'zh-Hans'))
@@ -28,7 +29,11 @@ with tempfile.TemporaryDirectory() as directory:
                   ('auto', {'LANG': 'zh_MO.UTF-8'}, 'zh-Hant'),
                   ('auto', {'LC_ALL': 'zh_CN.UTF-8', 'LC_MESSAGES': 'zh_HK.UTF-8'}, 'zh-Hans'),
                   ('auto', {'LC_ALL': 'ja_JP.UTF-8'}, 'ja'), ('auto', {'LC_ALL': 'C'}, 'en-US'),
-                  ('auto', {'LC_ALL': 'pt_BR.UTF-8'}, 'en-US')]
+                  ('auto', {'LC_ALL': 'pt_BR.UTF-8'}, 'en-US'), ('auto', {'LC_ALL': 'es_ES.UTF-8'}, 'es'),
+                  ('auto', {'LANG': 'es'}, 'es'), ('auto', {'LC_ALL': 'es_MX.UTF-8'}, 'es-419'),
+                  ('auto', {'LC_ALL': 'es_AR'}, 'es-419'), ('auto', {'LC_ALL': 'es-419'}, 'es-419'),
+                  ('auto', {'LC_ALL': 'en_GB.UTF-8'}, 'en-GB'), ('auto', {'LC_ALL': 'en_US.UTF-8'}, 'en-US'),
+                  ('auto', {'LC_ALL': 'fr_CA.UTF-8'}, 'fr-CA'), ('auto', {'LC_ALL': 'fr_FR.UTF-8'}, 'fr')]
     count = 0
     for newline in ['\n', '\r\n']:
         for setting, locale, code in cases:
@@ -112,5 +117,17 @@ with tempfile.TemporaryDirectory() as directory:
                        capture_output=True)
         saved = ini.read_text()
         assert (f'rando_options = {value}\n' in saved) if value else 'rando_options' not in saved, saved
+        count += 1
+    # --set / LARECOMP_SET: this run only. The file keeps its lines for those keys (a key it didn't have stays out),
+    # unless the setting was changed in the menu during the run; other settings save as usual
+    for change, volume in [([], '0.50'), (['change'], '0.25')]:
+        ini = directory / 'test.ini'
+        ini.write_text('fullscreen = 0\nvolume = 0.50\nreverb = 1\n')
+        env = dict(os.environ, LARECOMP_SETTINGS=str(ini), LARECOMP_SET='volume=1.5;fullscreen=1;language=de')
+        subprocess.run([str(exe), 'run-settings'] + change, env=env, check=True, capture_output=True)
+        saved = ini.read_text()
+        for line in ['fullscreen = 0', f'volume = {volume}', 'reverb = 0']:
+            assert line + '\n' in saved, (line, saved)
+        assert 'language' not in saved and not (directory / 'test.ini.render').exists(), saved
         count += 1
     print(f'{count} parser, locale, upscaler / resolution default and roundtrip cases passed (LF/CRLF, empty/nonempty seeds)')

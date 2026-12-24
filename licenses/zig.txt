@@ -2,8 +2,8 @@ Zig
   Version:  0.17.0
   License:  MIT; its C library headers and sources keep their own licenses (musl: MIT; mingw-w64: see its text; glibc: LGPL 2.1 or later and others; Apple's headers: their own notices, kept in each file)
   Source:   https://ziglang.org/download/0.17.0/, https://codeberg.org/ziglang/zig/src/tag/0.17.0
-  Packages: Windows, macOS, Linux, Android
-  Notes:    Builds the game code on the player's machine during setup (zig/; on Android libzig.so and assets/gen.zip). Only the C library files for the package's own OS are kept: mingw-w64 (Windows, with its runtime built ahead of time in zig/rt), Darwin (macOS), glibc (Linux), musl (Android). Zig contains LLVM, Clang and LLD: see "LLVM".
+  Packages: Windows, macOS, Linux, Android, iOS
+  Notes:    Builds the game code on the player's machine during setup (zig/; on Android libzig.so and assets/gen.zip). Only the C library files for the package's own OS are kept: mingw-w64 (Windows, with its runtime built ahead of time in zig/rt), Darwin (macOS), glibc (Linux), musl (Android). The iOS kit carries Zig's Darwin headers (include/) and libSystem.B.tbd. Zig contains LLVM, Clang and LLD: see "LLVM".
 
 ----- LICENSE -----
 

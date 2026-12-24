@@ -50,6 +50,22 @@ jobs:
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
+  # The app is ReAwakening (#926): a pull request that adds "LAS Recomp" to player-facing text fails here, with the
+  # lines. Only its added lines count; the kept uses (folders, LAS Recomp.app, logs, old-name-ok) are listed at the top
+  # of tools/check_old_name.py. Its own job: a failing `changes` would skip the builds, and skipped passes.
+  old-name:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No new "LAS Recomp" in player-facing text
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/check_old_name.py --self-test && python3 tools/check_old_name.py "$PR_BASE...$PR_HEAD"
+
   linux:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -60,7 +76,7 @@ jobs:
         run: |
           # (no translation files: a half-synced Translation-en on the Ubuntu ARM mirror failed every job on 2026-12-02; retry the rest)
           sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
@@ -87,6 +103,18 @@ jobs:
           cmake --install sdl-build
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp DEPS="$HOME/sdl3"
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-ubuntu-24.04-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev  # (crashpad_handler)
+          make deps-sentry
+          make -j"$(nproc)" build/cr/lasrecomp B=build/cr CRASH_REPORTS=1 DEPS="$HOME/sdl3" && test -x build/cr/crashpad_handler
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py
@@ -95,6 +123,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -pthread -o build/test-movie-extractor
@@ -104,20 +134,44 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache
+          build/test-spirv-cache build/sc
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
           build/test-soft-tracking
       - name: Settings regression tests
         run: python3 tools/test_settings.py
+      - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
+        run: |
+          clang -O2 -Iruntime tools/test_avx512.c runtime/avx512.c runtime/nvn/tegra.c -o build/test-avx512
+          build/test-avx512
+          LARECOMP_AVX512=0 build/test-avx512
+      - name: AppImage app menu entry (#457, runtime/desktop_entry.c)
+        run: |
+          clang -O1 -Wall -Wextra -Werror -I runtime tools/test_desktop_entry.c runtime/desktop_entry.c -o build/test-desktop-entry
+          rm -rf build/desktop-test && mkdir -p build/desktop-test
+          build/test-desktop-entry build/desktop-test
       - name: Game-files delete guard (links, outside the data folder)
         run: DEPS="$HOME/sdl3" python3 tools/test_delete_guard.py
       - name: Game-file links never change the player's files
         run: DEPS="$HOME/sdl3" python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: DEPS="$HOME/sdl3" python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: DEPS="$HOME/sdl3" python3 tools/test_saves.py
+      - name: Command line and data folder rules (the tarball, the AppImage portable folder)
+        run: python3 tools/test_cli.py
       - name: Dynamic resolution controller (simulated GPU)
         run: python3 tools/test_dynres.py
+      - name: Sharp text (the glyph sheet at twice the size)
+        run: python3 tools/test_sharp_text.py
       - name: Frame pacing (simulated frames, hitches and slow machines)
         run: python3 tools/test_pace.py
       - name: Controller light colours
@@ -136,6 +190,19 @@ jobs:
         run: |
           clang++ -std=c++17 -O1 tools/test_update_tags.cpp -o build/test-update-tags
           build/test-update-tags
+      - name: Randomizer RNG matches CPython (golden vectors)
+        run: |
+          clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom
+          build/test-pyrandom
+      - name: Randomizer seed record (reads settings as the older readers did)
+        run: |
+          clang -std=gnu11 -O1 tools/test_seed_record.c runtime/rando/seed.c runtime/rando/json.c -o build/test-seed-record
+          build/test-seed-record
+      - name: Self-updater (manifest, signature, swap and rollback)
+        run: |
+          clang++ -std=c++17 -O1 -Iruntime tools/test_update.cpp -o build/test-update
+          build/test-update
+          tools/test_update_e2e.sh
       - name: Controller rumble (HID bridge to SDL, fake gamepad)
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_rumble.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-rumble
@@ -144,6 +211,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_active_pad.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_mouse_bind.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Vulkan fence sequence regression
         run: python3 tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -160,12 +231,6 @@ jobs:
         run: python3 tools/test_game_addresses.py
       - name: Third-party notices match licenses/ (#868)
         run: python3 tools/notices.py check
-      - name: iOS extension frameworks layout
-        run: python3 tools/test_ios_frameworks.py
-      - name: Randomizer Field region table
-        run: python3 tools/test_field_regions.py
-      - name: Randomizer room shuffle ledges
-        run: python3 tools/test_room_ledges.py
       - name: Vulkan synchronization failure regression
         run: python3 tools/test_vulkan_sync_errors.py
       - name: Shader translator instruction semantics
@@ -205,7 +270,7 @@ jobs:
         run: |
           # (no translation files: a half-synced Translation-en on the Ubuntu ARM mirror failed every job on 2026-12-02; retry the rest)
           sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
@@ -240,6 +305,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -pthread -o build/test-movie-extractor
@@ -249,6 +316,14 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache
+          build/test-spirv-cache build/sc
       - name: Soft page write tracking (#883, a page armed again while a write waits for it)
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
@@ -261,8 +336,14 @@ jobs:
         run: DEPS="$HOME/sdl3" python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: DEPS="$HOME/sdl3" python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: DEPS="$HOME/sdl3" python3 tools/test_saves.py
+      - name: Command line and data folder rules (the tarball, the AppImage portable folder)
+        run: python3 tools/test_cli.py
       - name: Dynamic resolution controller (simulated GPU)
         run: python3 tools/test_dynres.py
+      - name: Sharp text (the glyph sheet at twice the size)
+        run: python3 tools/test_sharp_text.py
       - name: Frame pacing (simulated frames, hitches and slow machines)
         run: python3 tools/test_pace.py
       - name: Controller light colours
@@ -281,6 +362,19 @@ jobs:
         run: |
           clang++ -std=c++17 -O1 tools/test_update_tags.cpp -o build/test-update-tags
           build/test-update-tags
+      - name: Randomizer RNG matches CPython (golden vectors)
+        run: |
+          clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom
+          build/test-pyrandom
+      - name: Randomizer seed record (reads settings as the older readers did)
+        run: |
+          clang -std=gnu11 -O1 tools/test_seed_record.c runtime/rando/seed.c runtime/rando/json.c -o build/test-seed-record
+          build/test-seed-record
+      - name: Self-updater (manifest, signature, swap and rollback)
+        run: |
+          clang++ -std=c++17 -O1 -Iruntime tools/test_update.cpp -o build/test-update
+          build/test-update
+          tools/test_update_e2e.sh
       - name: Controller rumble (HID bridge to SDL, fake gamepad)
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_rumble.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-rumble
@@ -289,6 +383,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_active_pad.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$HOME/sdl3/include" tools/test_mouse_bind.c -L"$HOME/sdl3/lib" -Wl,-rpath,"$HOME/sdl3/lib" -lSDL3 -lm -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Vulkan fence sequence regression
         run: python3 tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -299,12 +397,6 @@ jobs:
         run: python3 tools/test_vulkan_overlay.py
       - name: Game address table tests
         run: python3 tools/test_game_addresses.py
-      - name: iOS extension frameworks layout
-        run: python3 tools/test_ios_frameworks.py
-      - name: Randomizer Field region table
-        run: python3 tools/test_field_regions.py
-      - name: Randomizer room shuffle ledges
-        run: python3 tools/test_room_ledges.py
       - name: Vulkan synchronization failure regression
         run: python3 tools/test_vulkan_sync_errors.py
       - name: iOS game-code build from this desktop
@@ -320,6 +412,18 @@ jobs:
         run: brew install sdl3 ffmpeg
       - name: App builds
         run: make -j"$(sysctl -n hw.ncpu)" build/lasrecomp
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          make deps-sentry
+          make -j"$(sysctl -n hw.ncpu)" build/cr/lasrecomp B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -pthread tools/test_simd_rounding.c -o build/test-simd-rounding
@@ -332,6 +436,8 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 -I"$(brew --prefix ffmpeg)/include" -L"$(brew --prefix ffmpeg)/lib" tools/test_movie_extractor.c -lavformat -lavcodec -lavutil -lswscale -pthread -o build/test-movie-extractor
@@ -341,6 +447,14 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Folder listings (runtime/platform/dirent_compat.h)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat
+          build/test-dirent-compat build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache
+          build/test-spirv-cache build/sc
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
@@ -349,8 +463,14 @@ jobs:
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: python3 tools/test_saves.py
+      - name: Command line and data folder rules (the tarball, the AppImage portable folder)
+        run: python3 tools/test_cli.py
       - name: Dynamic resolution controller (simulated GPU)
         run: python3 tools/test_dynres.py
+      - name: Sharp text (the glyph sheet at twice the size)
+        run: python3 tools/test_sharp_text.py
       - name: Frame pacing (simulated frames, hitches and slow machines)
         run: python3 tools/test_pace.py
       - name: Controller light colours
@@ -369,6 +489,19 @@ jobs:
         run: |
           clang++ -std=c++17 -O1 tools/test_update_tags.cpp -o build/test-update-tags
           build/test-update-tags
+      - name: Randomizer RNG matches CPython (golden vectors)
+        run: |
+          clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom
+          build/test-pyrandom
+      - name: Randomizer seed record (reads settings as the older readers did)
+        run: |
+          clang -std=gnu11 -O1 tools/test_seed_record.c runtime/rando/seed.c runtime/rando/json.c -o build/test-seed-record
+          build/test-seed-record
+      - name: Self-updater (manifest, signature, swap and rollback)
+        run: |
+          clang++ -std=c++17 -O1 -Iruntime tools/test_update.cpp -o build/test-update
+          build/test-update
+          tools/test_update_e2e.sh
       - name: Controller rumble (HID bridge to SDL, fake gamepad)
         run: |
           clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_rumble.c -lSDL3 -o build/test-rumble
@@ -377,6 +510,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_active_pad.c -lSDL3 -o build/test-active-pad
           build/test-active-pad
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 -I"$(brew --prefix sdl3)/include" -L"$(brew --prefix sdl3)/lib" tools/test_mouse_bind.c -lSDL3 -o build/test-mouse-bind
+          build/test-mouse-bind
       - name: Game address table tests
         run: python3 tools/test_game_addresses.py
       - name: Vulkan synchronization failure regression
@@ -408,18 +545,18 @@ jobs:
         run: |
           brew install ninja
           make deps
-          make rando-helper && make gen-helper
           tools/fetch_zig.sh
           make -j"$(sysctl -n hw.ncpu)" app
       - name: Finished macOS app launches (dynamic-library loading)
-        run: python3 tools/smoke_macos_app.py "build/LAS Recomp.app"
+        run: python3 tools/smoke_macos_app.py "build/ReAwakening.app"
+      - name: Third-party notices in the app (#868)
+        run: python3 tools/notices.py package "build/ReAwakening.app"
 
-  # The iOS app itself (make PLATFORM=ios: the Metal renderer, the in-process seed generator) and the skeleton app
-  # the iOS kit holds (tools/bundle_ios.sh SKELETON=1); needs Xcode's iOS SDK, so a Mac runner. Its static
-  # SDL3 / FFmpeg / CPython and the generator's packages (tools/build_deps_ios.sh, ~15 min) are cached by that
-  # script's hash. Then the same app for the iOS Simulator (make ios-sim: the simulator SDK's deps, cached alike)
-  # runs there with the embedded Python's self-test (tools/test_ios_sim.sh): every native package imported and
-  # exercised in a real iOS process. The game is not run in the simulator (no game files; the macOS job runs it).
+  # The iOS app itself (make PLATFORM=ios: the Metal renderer) and the skeleton app the iOS kit holds
+  # (tools/bundle_ios.sh SKELETON=1); needs Xcode's iOS SDK, so a Mac runner. Its static SDL3 / FFmpeg
+  # (tools/build_deps_ios.sh) are cached by that script's hash. Then the same app for the iOS Simulator (make ios-sim:
+  # the simulator SDK's deps, cached alike) is built. The game is not run in the simulator (no game files; the macOS
+  # job runs it).
   ios:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -427,56 +564,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Packages
-        run: brew install ninja python@3.13
-      - name: A script as a process in the embedded Python (runtime/platform/ios_pyproc.py, on this Mac's Python)
-        run: python3.13 tools/test_ios_pyproc.py
+        run: brew install ninja
       - name: Deps cache
         id: deps
         uses: actions/cache/restore@v4
         with:
-          path: |
-            build/deps-ios
-            !build/deps-ios/pyvenv
-          key: deps-ios-${{ hashFiles('tools/build_deps_ios.sh', 'tools/patches/keystone-0.9.2.patch', 'tools/patches/SDL3-3.4.18-ios27-orientation.patch', 'third_party/LAS-Randomizer/requirements.txt') }}
-      - name: Deps (SDL3, FFmpeg, keystone, CPython, the generator's packages)
+          path: build/deps-ios
+          key: deps-ios-${{ hashFiles('tools/build_deps_ios.sh', 'tools/patches/SDL3-3.4.18-ios27-orientation.patch') }}
+      - name: Deps (SDL3, FFmpeg)
         run: make deps-ios
       - uses: actions/cache/save@v4
         if: steps.deps.outputs.cache-hit != 'true'
         with:
-          path: |
-            build/deps-ios
-            !build/deps-ios/pyvenv
+          path: build/deps-ios
           key: ${{ steps.deps.outputs.cache-primary-key }}
       - name: App and skeleton build
         run: make -j"$(sysctl -n hw.ncpu)" ios-skeleton
-      - name: Skeleton holds no game code and no symlinks; keystone's framework is there
+      - name: Skeleton holds no game code and no symlinks
         run: |
           A="build/ios-skeleton/LAS Recomp.app"
           [ ! -e "$A/Frameworks/LASGame.framework/LASGame" ] || { echo "::error::game library in the skeleton"; exit 1; }
           if nm "$A/lasrecomp" | grep ' _f_70' >/dev/null; then echo "::error::game code in the iOS executable"; exit 1; fi
           links=$(find "$A" -type l); [ -z "$links" ] || { echo "::error::symlinks in the app (an iOS install drops them): $links"; exit 1; }
-          [ -f "$A/Frameworks/keystone.libkeystone.framework/keystone.libkeystone" ] || { echo "::error::keystone's framework missing"; exit 1; }
           codesign -d --entitlements :- "$A/lasrecomp" 2>/dev/null | grep -q increased-memory-limit || { echo "::error::entitlements not in the executable's signature"; exit 1; }
+          python3 tools/notices.py package "$A"  # (third-party notices at its root, #868)
           du -sh "$A"
       - name: Simulator deps cache
         id: deps-sim
         uses: actions/cache/restore@v4
         with:
-          path: |
-            build/deps-ios-sim
-            !build/deps-ios-sim/pyvenv
-          key: deps-ios-sim-${{ hashFiles('tools/build_deps_ios.sh', 'tools/patches/keystone-0.9.2.patch', 'tools/patches/SDL3-3.4.18-ios27-orientation.patch', 'third_party/LAS-Randomizer/requirements.txt') }}
+          path: build/deps-ios-sim
+          key: deps-ios-sim-${{ hashFiles('tools/build_deps_ios.sh', 'tools/patches/SDL3-3.4.18-ios27-orientation.patch') }}
       - name: Simulator deps
         run: make deps-ios-sim
       - uses: actions/cache/save@v4
         if: steps.deps-sim.outputs.cache-hit != 'true'
         with:
-          path: |
-            build/deps-ios-sim
-            !build/deps-ios-sim/pyvenv
+          path: build/deps-ios-sim
           key: ${{ steps.deps-sim.outputs.cache-primary-key }}
-      - name: Simulator app, the embedded Python's self-test in it
-        run: make -j"$(sysctl -n hw.ncpu)" ios-sim-test
+      - name: Simulator app
+        run: make -j"$(sysctl -n hw.ncpu)" ios-sim
 
   windows:
     needs: changes
@@ -503,7 +630,8 @@ jobs:
           exit $bad
       # MSYS2 UCRT64 with the packages tools/setup_windows.ps1 installs (minus the debugger / validation layers),
       # binutils for windres (the exe's icon), git for tools/test_translate.sh
-      # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
+      # MSYS2 on C: (NTFS). The runner's D: is ReFS since 2026-11-30, where clang.exe (a hard link shared with clang++.exe)
+      # sees itself as clang++.exe and builds .c files as C++.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -511,9 +639,20 @@ jobs:
           update: true
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
-            vulkan-memory-allocator:p
+            vulkan-memory-allocator:p cmake:p ninja:p uasm:p
       - name: App builds
         run: make -j"$(nproc)" build/lasrecomp.exe
+      # opt-in crash reports (runtime/crashreport.cpp): the CRASH_REPORTS=1 build release / nightly CI makes when the
+      # SENTRY_DSN secret exists, here without a DSN (it never reports)
+      - name: Crash reports cache
+        uses: actions/cache@v4
+        with:
+          path: build/sentry
+          key: sentry-${{ runner.os }}-${{ hashFiles('tools/build_sentry.sh') }}
+      - name: App builds with crash reports (sentry-native)
+        run: |
+          make deps-sentry
+          make -j"$(nproc)" build/cr/lasrecomp.exe B=build/cr CRASH_REPORTS=1 && test -x build/cr/crashpad_handler.exe && test -f build/cr/crashpad_wer.dll && test -f build/cr/lasrecomp.pdb
       - name: Build cache and resume tests
         run: |
           python3 tools/test_build_cache.py
@@ -523,12 +662,29 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
+      - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
+        run: |
+          clang -O2 -Iruntime tools/test_avx512.c runtime/avx512.c runtime/nvn/tegra.c -o build/test-avx512.exe
+          build/test-avx512
+          LARECOMP_AVX512=0 build/test-avx512
       - name: Game-file links never change the player's files
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: python3 tools/test_saves.py
+      - name: Randomizer RNG matches CPython (golden vectors)
+        run: |
+          clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom.exe
+          build/test-pyrandom.exe
+      - name: Self-updater (manifest, signature, swap and rollback; Windows file rules)
+        run: |
+          clang++ -std=c++17 -O1 -Iruntime tools/test_update.cpp -o build/test-update.exe
+          build/test-update.exe
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c -lavformat -lavcodec -lavutil -lswscale -o build/test-movie-extractor.exe
@@ -546,6 +702,10 @@ jobs:
         run: |
           clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_active_pad.c $(pkg-config --libs sdl3) -o build/test-active-pad.exe
           build/test-active-pad.exe
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind.exe
+          build/test-mouse-bind.exe
       - name: Vulkan fence sequence regression
         run: python tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -563,10 +723,20 @@ jobs:
           clang -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Folder listings with names over 259 UTF-8 bytes (mingw's readdir ended the program)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
+          build/test-dirent-compat.exe build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache.exe
+          build/test-spirv-cache.exe build/sc
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
           LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
+      - name: Windows session log regression on drive D
+        run: python tools/test_windows_logs.py  # (build/ on D:, ReFS on some runners: the alias has to hold there too)
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -mfma -pthread tools/test_simd_rounding.c -o build/test-simd-rounding.exe
@@ -594,18 +764,6 @@ jobs:
         uses: ./.github/actions/ios-gamebuild-test
         with:
           shell: msys2 {0}
-      # (the game code generator's unicorn, as lasgen is built: an x64 python.org Python; last, so its PATH
-      # change touches no step above)
-      - uses: actions/setup-python@v5
-        id: uc-py
-        with:
-          python-version: '3.12'
-          architecture: x64
-      - name: unicorn's longjmp in the generator (#779)
-        shell: pwsh
-        run: |
-          & '${{ steps.uc-py.outputs.python-path }}' -m pip install -q unicorn==2.1.4
-          & '${{ steps.uc-py.outputs.python-path }}' tools/test_win_longjmp.py
 
   # Windows on ARM (experimental builds): the same app build and Windows tests natively on an ARM64 runner, MSYS2
   # CLANGARM64 as tools/setup_windows.ps1 sets it up there. Left out: the x86 SIMD rounding test (-mfma) and the shader
@@ -625,7 +783,8 @@ jobs:
         shell: pwsh
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      # MSYS2 on C: (NTFS): on the runner's ReFS D: clang.exe (a hard link of clang++.exe) builds .c files as C++
+      # MSYS2 on C: (NTFS). The runner's D: is ReFS since 2026-11-30, where clang.exe (a hard link shared with clang++.exe)
+      # sees itself as clang++.exe and builds .c files as C++.
       # curl: MSYS2's FFmpeg needs libcurl-4.dll but doesn't depend on curl, so without it nothing that links it starts.
       - uses: msys2/setup-msys2@v2
         with:
@@ -646,12 +805,24 @@ jobs:
         run: python3 tools/test_save.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
       - name: Game-file links never change the player's files
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
         run: python3 tools/test_data_move.py
+      - name: Save bundles (export, import, backups, loose saves, cut-off imports)
+        run: python3 tools/test_saves.py
+      - name: Randomizer RNG matches CPython (golden vectors)
+        run: |
+          clang++ -std=c++17 -O2 -Iruntime tools/test_pyrandom.cpp -o build/test-pyrandom.exe
+          build/test-pyrandom.exe
+      - name: Self-updater (manifest, signature, swap and rollback; Windows file rules)
+        run: |
+          clang++ -std=c++17 -O1 -Iruntime tools/test_update.cpp -o build/test-update.exe
+          build/test-update.exe
       - name: Movie extractor lifecycle regression
         run: |
           clang -pthread -std=gnu11 -O1 tools/test_movie_extractor.c -lavformat -lavcodec -lavutil -lswscale -o build/test-movie-extractor.exe
@@ -669,6 +840,10 @@ jobs:
         run: |
           clang -pthread -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_active_pad.c $(pkg-config --libs sdl3) -o build/test-active-pad.exe
           build/test-active-pad.exe
+      - name: Mouse buttons on keyboard inputs (#955)
+        run: |
+          clang -pthread -std=gnu11 -O2 $(pkg-config --cflags sdl3) tools/test_mouse_bind.c $(pkg-config --libs sdl3) -o build/test-mouse-bind.exe
+          build/test-mouse-bind.exe
       - name: Vulkan fence sequence regression
         run: python tools/test_fence_sequence.py
       - name: Guest heap import on low-memory machines
@@ -686,28 +861,26 @@ jobs:
           clang -pthread -std=gnu11 -O1 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
             tools/test_windows_lazy_commit.c -lwinmm -lole32 -lshell32 -o build/test-lazy-commit.exe
           build/test-lazy-commit.exe
+      - name: Folder listings with names over 259 UTF-8 bytes (mingw's readdir ended the program)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_dirent_compat.c -o build/test-dirent-compat.exe
+          build/test-dirent-compat.exe build/dt
+      - name: SPIR-V cache tidying (runtime/nvn/vulkan/spirv_cache.c, #1100)
+        run: |
+          clang -std=gnu11 -O1 -Wall tools/test_spirv_cache.c runtime/nvn/vulkan/spirv_cache.c -o build/test-spirv-cache.exe
+          build/test-spirv-cache.exe build/sc
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
         env:
           LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
+      - name: Windows session log regression on drive D
+        run: python tools/test_windows_logs.py  # (build/ on D:, ReFS on some runners: the alias has to hold there too)
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
       - name: iOS game-code build from this desktop
         uses: ./.github/actions/ios-gamebuild-test
         with:
           shell: msys2 {0}
-      # (the game code generator's unicorn, as lasgen is built: an x64 python.org Python, under x64 emulation here; last, so its PATH
-      # change touches no step above)
-      - uses: actions/setup-python@v5
-        id: uc-py
-        with:
-          python-version: '3.12'
-          architecture: x64
-      - name: unicorn's longjmp in the generator (#779)
-        shell: pwsh
-        run: |
-          & '${{ steps.uc-py.outputs.python-path }}' -m pip install -q unicorn==2.1.4
-          & '${{ steps.uc-py.outputs.python-path }}' tools/test_win_longjmp.py
 
   # Android (arm64): the app (android/, libmain.so with the moving guest window) builds with the NDK, and the APK holds
   # only the runtime, SDL, shaderc and the shipped fonts and icon - nothing of the game, whose code is built on the
@@ -729,7 +902,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/deps/out
-          key: android-deps-${{ hashFiles('android/deps/build_deps.sh', 'android/deps/build_gen_deps.sh', 'android/gen/**') }}
+          key: android-deps-${{ hashFiles('android/deps/build_deps.sh', 'android/deps/build_gen_deps.sh') }}
       - name: Dependencies (SDL3, shaderc, volk, Vulkan headers; the game code builder)
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
@@ -740,3 +913,4 @@ jobs:
       - name: The APK holds no game files
         run: |
           tools/check_apk.sh android/app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/notices.py package android/app/build/outputs/apk/debug/app-debug.apk  # (at its root, #868)

@@ -1,5 +1,5 @@
 // Gameplay and General tabs (Gameplay was Difficulty): walk speed (runtime/hle/qol.c rt_walk_speed), damage taken multiplier / one-hit KO
-// (applied where the game computes Link's damage, see tools/patches.py DAMAGE_*_SITES); rt_hero_mode() reads the game's own Hero Mode flag (PlayerStatus+0x120 = save
+// (applied where the game computes Link's damage, see runtime/gen/patches.cpp DAMAGE_*_SITES); rt_hero_mode() reads the game's own Hero Mode flag (PlayerStatus+0x120 = save
 // 0x55E0). Settings persist in larecomp.ini (g_settings.diff_*).
 #include "../game_addresses.h"
 #include <math.h>
@@ -14,6 +14,7 @@
 extern "C" {
 #include "../hle.h"
 #include "../settings.h"
+#include "../rando/seed.h"
 int game_in_play(void);
 int rt_hookshot_seed_forced(void);  // hle/hookshot.c
 int rt_no_buff_seed_forced(void);   // hle/qol.c
@@ -38,7 +39,7 @@ extern "C" int32_t rt_damage(int32_t dmg, int32_t shift) {
     }
     int32_t base = dmg << (shift & 31);
     if (base <= 0) return base;  // healing / zero: untouched
-    if (g_settings.diff_ohko) return 999;
+    if (g_settings.diff_ohko || rando_setting("OHKO")) return 999;  // (a One-hit KO seed: always, rando_tab.mm)
     float m = g_settings.diff_damage > 0 ? g_settings.diff_damage : 1.0f;
     int32_t r = (int32_t)lroundf((float)base * m);
     if (ENV("LARECOMP_LOG_DAMAGE")) LOG("[difficulty] damage %d (shift %d) -> %d\n", dmg, shift, r < 1 ? 1 : r);
@@ -50,8 +51,9 @@ extern "C" int32_t rt_damage(int32_t dmg, int32_t shift) {
 // Mode keeps the game's own flag.)
 extern "C" void difficulty_frame(void) {}
 
-// General tab: the menus' and the game's language, text speed, the Hero Mode icon and the speedrun timer - settings
-// that change how the game is shown, not how it plays (user, 2026-11-11). The start screen's System tab stays apart.
+// General tab: the menus' and the game's language, text speed, where the HUD sits, the Hero Mode icon and the speedrun
+// timer - settings that change how the game is shown, not how it plays (user, 2026-11-11). The start screen's System tab
+// stays apart.
 extern "C" void input_apply_background(void);  // hle/input.c
 
 extern "C" void general_draw(float scale) {
@@ -192,7 +194,10 @@ extern "C" void difficulty_draw(float scale) {
         g_settings.diff_damage = mult[di];
         settings_save();
     }
-    if (opt_toggle("One-hit KO", &g_settings.diff_ohko, false, "One hit and Link is down, no matter how many hearts he has."))
+    if (rando_setting("OHKO")) {  // (the seed's own One-hit KO: on, and not this setting's to change)
+        bool forced = true;
+        opt_toggle("One-hit KO", &forced, false, "This seed has One-hit KO on.");
+    } else if (opt_toggle("One-hit KO", &g_settings.diff_ohko, false, "One hit and Link is down, no matter how many hearts he has."))
         settings_save();
     opt_end();
 }

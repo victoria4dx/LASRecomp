@@ -2,7 +2,7 @@ DejaVu Sans font (Book, Bold)
   Version:  2.37
   License:  Bitstream Vera license (DejaVu changes: public domain)
   Source:   https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37
-  Packages: Windows, macOS, Linux, Android
+  Packages: Windows, macOS, Linux, Android, iOS
 
 ----- LICENSE -----
 

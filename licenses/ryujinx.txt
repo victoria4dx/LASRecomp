@@ -2,7 +2,7 @@ Ryujinx (ported audio renderer and shader structuring code)
   Version:  -
   License:  MIT
   Source:   https://github.com/Ryujinx/Ryujinx
-  Packages: Windows, macOS, Linux, Android
+  Packages: Windows, macOS, Linux, Android, iOS
   Notes:    Ported code, built into the executable (third_party/ryujinx).
 
 ----- LICENSE.txt -----

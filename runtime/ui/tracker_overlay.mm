@@ -1,4 +1,4 @@
-// Check tracker for randomizer seeds: it takes over the pause menu's Map page (tools/patches.py MAP_PAGE_SITE). The
+// Check tracker for randomizer seeds: it takes over the pause menu's Map page (runtime/gen/patches.cpp MAP_PAGE_SITE). The
 // game's island art, zoom / scroll, explored fog, place names and Link marker stay; the game's own cursor and button
 // bar are hidden (map_page_takeover) and our layer drives the page:
 //   bullets  one small numbered bullet beside each of the game's place names ("Mabe Village"...): the area's open
@@ -44,11 +44,13 @@
 extern "C" {
 #include "../hle.h"
 #include "../rando.h"
+#include "../rando/seed.h"
 #include "../settings.h"
 uint64_t renderer_present_count(void);
 int kernel_data_regions(uint64_t *addr, uint64_t *size, int max);
 const char *souls_at(int i, int *kind, bool *owned);  // runtime/hle/souls.c
 bool triforce_counts(int *have, int *needed);         // runtime/hle/triforce.c
+bool wallet_found(void);                              // runtime/hle/wallet.c
 }
 
 #define SAVE GA(LIVE_SAVE)
@@ -222,11 +224,11 @@ static void load(void) {
     const char *dir = rando_seed_dir();
     if (!dir) return;
     char path[512];
-    snprintf(path, sizeof path, "%s/tracker.tsv", dir);
-    FILE *f = fopen(path, "r");
-    if (!f) return;
+    snprintf(path, sizeof path, "%s: tracker", dir);
+    RandoText f;
+    if (!rando_text_open(&f, "tracker")) return;
     static char line[16384];
-    while (fgets(line, sizeof line, f)) {
+    while (rando_text_gets(line, sizeof line, &f)) {
         line[strcspn(line, "\r\n")] = 0;  // (Windows seeds: the generator writes CRLF, read here in binary mode)
         std::vector<char *> c;
         for (char *s = line, *t; (t = strsep(&s, "\t"));) c.push_back(t);
@@ -275,13 +277,14 @@ static void load(void) {
             for (auto &k : g_checks)
                 if (k.name == c[1]) k.seen_flag = atoi(c[2]), k.prog = atoi(c[3]) != 0;
     }
-    fclose(f);
-    snprintf(path, sizeof path, "%s/flags.tsv", dir);
-    if ((f = fopen(path, "r"))) {
+    if (rando_text_open(&f, "flags")) {  // (name, index per line, up to the first line that isn't one)
         char name[128];
         int idx;
-        while (fscanf(f, "%127s %d", name, &idx) == 2) g_flag_idx[name] = idx;
-        fclose(f);
+        while (rando_text_gets(line, sizeof line, &f)) {
+            if (!line[strspn(line, " \t\r\n")]) continue;
+            if (sscanf(line, "%127s %d", name, &idx) != 2) break;
+            g_flag_idx[name] = idx;
+        }
     }
     g_loaded = 1;
     LOG("[tracker] %zu logic nodes, %zu checks, %zu dungeons, %zu dungeon cells\n", g_nodes.size(), g_checks.size(),
@@ -376,6 +379,7 @@ static void inventory(void) {
         auto f = g_flag_idx.find(t.flag);
         give(t.tok, f != g_flag_idx.end() && flag_set(f->second));
     }
+    give("wallet", wallet_found());  // (runtime/hle/wallet.c)
     for (int i = 0;; i++) {  // boss / mini-boss souls (runtime/hle/souls.c): token soul-<name, lower case, dashes>
         int kind;
         bool owned;
@@ -428,7 +432,7 @@ static void solve(bool trick) {
             done[i] = 1;
             A(n.id) = 1;
             if (n.type == T_FOLLOWER || n.name == "moblin-cave") give("bow-wow");
-            if (n.name == "rooster-statue") give("rooster");
+            if (n.type == T_FOLLOWER && n.name == "rooster-statue") give("rooster");
             grew = true;
         }
     }
@@ -545,7 +549,7 @@ static void solve_costs(void) {
                 upd(pit[i], c), upd(heavy[i], c);
             }
             if (!reached(bowwow) && (n.type == T_FOLLOWER || n.name == "moblin-cave")) upd(bowwow, c);
-            if (!reached(rooster) && n.name == "rooster-statue") upd(rooster, c);
+            if (!reached(rooster) && n.type == T_FOLLOWER && n.name == "rooster-statue") upd(rooster, c);
         }
         if (!changed) break;
     }
@@ -889,7 +893,7 @@ static void map_page_takeover(uint64_t obj) {
 }
 
 
-// ---- the dungeon map page (tools/patches.py DGN_MAP_SITE / DGN_MAP_END_SITE, runtime/ui/chaos_overlay.mm): while the
+// ---- the dungeon map page (runtime/gen/patches.cpp DGN_MAP_SITE / DGN_MAP_END_SITE, runtime/ui/chaos_overlay.mm): while the
 // tracker drives it, the page's cursor brackets (W_Cursor_00) and its button bar (L_Operation_00) are switched off the
 // same way, found breadth first from the page object (LARECOMP_PANE_SCAN=<frame>:1 lists its panes)
 namespace {

@@ -2,7 +2,7 @@ Kenney Input Prompts (D-pad art)
   Version:  -
   License:  CC0 1.0
   Source:   https://www.kenney.nl
-  Packages: Windows, macOS, Linux, Android
+  Packages: Windows, macOS, Linux, Android, iOS
   Notes:    Built into the executable (third_party/kenney).
 
 ----- LICENSE.txt -----

@@ -151,6 +151,7 @@ bool plat_exe_path(char *buf, size_t size);
 void plat_exec(char *const argv[]);  // replace the process (NULL = same command line); returns only on failure
 #if defined(_WIN32) || defined(__linux__)
 void plat_terminate(void);  // end the process now, skipping DLL teardown (exit status 0)
+void plat_terminate_code(int code);  // the same with that exit status (--prepare, --list-settings: runtime/main.c)
 #endif
 
 // Child processes (seed generator, game-file extraction). stdout + stderr go to log_path (NULL = /dev/null).
@@ -159,16 +160,10 @@ PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_
 int plat_proc_wait(PlatProc p, bool block);  // exit code, or -1 while still running (block = false)
 #define PLAT_PROC_SIGNALED 256               // + N: ended by signal N instead of exiting (not on Windows)
 #define PLAT_PROC_FAST_FAIL 512              // Windows: ended by a security check (0xC0000409, e.g. Control Flow Guard)
-#ifdef _WIN32
-// plat_spawn with Control Flow Guard and shadow stacks off for the child (the generator: unicorn's longjmp fails
-// CFG's check, #337, and can't unwind with a shadow stack; tools/win_longjmp.py, #779).
-// *error: 0 = started with CFG off; else why not (then it was started normally, or not at all if that failed too).
-// *shadow_stack_error: the same for shadow stacks (when only that is refused, it was started with CFG off alone).
-PlatProc plat_spawn_no_cfg(const char *const argv[], const char *log_path, bool append_log, unsigned long *error,
-                           unsigned long *shadow_stack_error);
-#endif
 void plat_proc_kill(PlatProc p);             // end it and what it started (then it's gone: no wait)
 bool plat_remove_tree(const char *dir);      // rm -rf
+// rename() that replaces an existing `to` in one step (Windows' rename refuses one). On failure `to` is untouched.
+bool plat_replace_file(const char *from, const char *to);
 // dir is synced to a cloud drive: the service's name ("OneDrive" on Windows: under a OneDrive folder, or a cloud
 // file; "iCloud Drive" on iOS), NULL when not (always on macOS / Linux)
 const char *plat_cloud_synced(const char *dir);
@@ -190,6 +185,15 @@ void plat_crash_handler_install(void);  // per thread where the OS needs it (alt
 // Called by the crash handler (runtime/dispatch.c): true = fault handled (watchpoint), resume.
 bool rt_fault_watch(uint64_t fault_addr, uint64_t host_pc);
 void rt_fault_report(const char *what, uint64_t fault_addr, uint64_t host_pc, uint64_t host_lr) __attribute__((noreturn));
+// The same report without the abort: the platform's handler then hands the crash on (crash reports: crashpad) with
+// the fault's own state, so the report shows the crash itself rather than abort()
+void rt_fault_describe(const char *what, uint64_t fault_addr, uint64_t host_pc, uint64_t host_lr);
+// A fatal error (rt_fatal_trace) about to abort, SIGABRT already back at its default: hands it to crashpad when crash
+// reports are on - Linux: crashpad's SIGABRT handler back; Windows: an exception crashpad sees (it doesn't catch
+// abort()); macOS: nothing (crashpad sees the process end)
+void plat_fatal_handoff(void);
+// lasrecomp.log ("" when the output isn't going to one: runs from a terminal)
+const char *plat_log_path(void);
 
 // ---- phones and tablets (PLAT_TOUCH): what the touch layer asks of the port's platform code
 #if PLAT_TOUCH

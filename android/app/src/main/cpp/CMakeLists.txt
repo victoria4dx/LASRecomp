@@ -36,8 +36,10 @@ function(las_id out len)
 endfunction()
 file(GLOB PATCH_TABLES RELATIVE ${R} ${R}/runtime/game_addresses/patches_v*.h)
 list(SORT PATCH_TABLES)
-las_id(GAMELIB_ID 16 tools/game_addresses.py runtime/game_addresses/versions.h ${PATCH_TABLES} tools/gen.py tools/lifter.py
-       tools/analyze.py tools/nso.py tools/passes.py tools/patches.py tools/chunk_bounds.py tools/simd_c.py tools/rando/patch_variants.json
+# (the generator's sources in the Makefile's order: GAMELIB_SRCS)
+file(GLOB GEN_FILES RELATIVE ${R} ${R}/runtime/gen/*.cpp ${R}/runtime/gen/*.hpp ${R}/runtime/gen/*.h ${R}/runtime/gen/*.inc)
+list(SORT GEN_FILES)
+las_id(GAMELIB_ID 16 runtime/game_addresses/versions.h ${PATCH_TABLES} ${GEN_FILES} tools/rando/patch_variants.json
        tools/gamelib_entry.c runtime/hle/hle_symbols.txt runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h
        "${GAMELIB_CFLAGS}\n")
 las_id(GAMELIB_BASE_ID 16 runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/fetch_zig.sh
@@ -57,8 +59,11 @@ endfunction()
 set(INC ${CMAKE_BINARY_DIR}/inc)
 las_c_string(${R}/third_party/smaa/SMAA.hlsl ${INC}/smaa_hlsl.inc)
 las_c_string(${R}/runtime/nvn/shader_variants.txt ${INC}/shader_variants.inc "\"\"\n")
+# the game code generator's data (runtime/gamebuild.c)
+las_c_string(${R}/runtime/hle/hle_symbols.txt ${INC}/hle_symbols.inc "\"\"\n")
+las_c_string(${R}/tools/rando/patch_variants.json ${INC}/patch_variants.inc "\"\"\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${R}/third_party/smaa/SMAA.hlsl
-             ${R}/runtime/nvn/shader_variants.txt)
+             ${R}/runtime/nvn/shader_variants.txt ${R}/runtime/hle/hle_symbols.txt ${R}/tools/rando/patch_variants.json)
 
 add_library(SDL3 SHARED IMPORTED)
 set_target_properties(SDL3 PROPERTIES IMPORTED_LOCATION ${DEPS}/lib/libSDL3.so)
@@ -69,15 +74,42 @@ foreach(lib avcodec avformat avutil swscale)  # (FFmpeg, LGPL: the movies and th
     set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION ${DEPS}/lib/lib${lib}.so)
 endforeach()
 
-file(GLOB RT_SRC ${R}/runtime/*.c ${R}/runtime/*.cpp ${R}/runtime/hle/*.c ${R}/runtime/services/*.c ${R}/runtime/nvn/*.c
-     ${R}/runtime/nvn/maxwell/*.c)
+file(GLOB RT_SRC ${R}/runtime/*.c ${R}/runtime/*.cpp ${R}/runtime/hle/*.c ${R}/runtime/services/*.c ${R}/runtime/rando/*.c ${R}/runtime/rando/fmt/*.cpp ${R}/runtime/rando/apply/*.cpp ${R}/runtime/rando/solve/*.cpp ${R}/runtime/nvn/*.c
+     ${R}/runtime/nvn/maxwell/*.c ${R}/runtime/gen/*.cpp)
+list(REMOVE_ITEM RT_SRC ${R}/runtime/gen/cli.cpp)  # (the generator in the app; cli.cpp is the desktop's lasgen tool)
 file(GLOB VK_SRC ${R}/runtime/nvn/vulkan/*.c ${R}/runtime/nvn/vulkan/*.cpp)
 # libadrenotools (BSD-2; android/deps/build_deps.sh unpacks it): a custom Vulkan driver (Turnip) in a linker namespace of
 # its own. Its hook libraries (hook_impl, main_hook, ...) are shared libraries of this build: they ship in the APK.
 add_subdirectory(${DEPS}/adrenotools ${CMAKE_BINARY_DIR}/adrenotools)
 file(GLOB UI_SRC ${R}/runtime/ui/*.mm ${R}/runtime/ui/mobile/*.mm)
 # the iOS export is a desktop feature (the Makefile's IOSEXPORT)
-list(REMOVE_ITEM RT_SRC ${R}/runtime/zipfile.c ${R}/runtime/iosexport.c)
+list(REMOVE_ITEM RT_SRC ${R}/runtime/iosexport.c)
+# miniz (MIT) for runtime/zipfile.c: save bundles (runtime/saves.c). The pinned release tools/fetch_miniz.sh fetches
+# for the Makefile, into the same build/miniz, with CMake's own download and unzip (no bash needed on the host).
+if(NOT EXISTS ${R}/build/miniz/.fetched)
+    file(STRINGS ${R}/tools/fetch_miniz.sh MINIZ_VER REGEX "^VER=")
+    file(STRINGS ${R}/tools/fetch_miniz.sh MINIZ_SHA REGEX "^SHA=")
+    string(REPLACE "VER=" "" MINIZ_VER "${MINIZ_VER}")
+    string(REPLACE "SHA=" "" MINIZ_SHA "${MINIZ_SHA}")
+    set(MINIZ_ZIP ${R}/build/miniz-dl/miniz-${MINIZ_VER}.zip)
+    file(DOWNLOAD https://github.com/richgel999/miniz/releases/download/${MINIZ_VER}/miniz-${MINIZ_VER}.zip
+        ${MINIZ_ZIP} EXPECTED_HASH SHA256=${MINIZ_SHA} STATUS MINIZ_DL)
+    list(GET MINIZ_DL 0 MINIZ_RC)
+    if(NOT MINIZ_RC EQUAL 0)
+        file(REMOVE ${MINIZ_ZIP})
+        message(FATAL_ERROR "miniz ${MINIZ_VER}: download failed (${MINIZ_DL}). It is fetched once, then kept in build/miniz.")
+    endif()
+    file(REMOVE_RECURSE ${R}/build/miniz-dl/x ${R}/build/miniz)
+    file(ARCHIVE_EXTRACT INPUT ${MINIZ_ZIP} DESTINATION ${R}/build/miniz-dl/x PATTERNS miniz.c miniz.h LICENSE)
+    file(MAKE_DIRECTORY ${R}/build/miniz)
+    foreach(f miniz.c miniz.h LICENSE)
+        file(RENAME ${R}/build/miniz-dl/x/${f} ${R}/build/miniz/${f})
+    endforeach()
+    file(TOUCH ${R}/build/miniz/.fetched)
+endif()
+list(APPEND RT_SRC ${R}/build/miniz/miniz.c)
+set_source_files_properties(${R}/runtime/zipfile.c PROPERTIES INCLUDE_DIRECTORIES ${R}/build/miniz)
+set_source_files_properties(${R}/build/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w;-fno-strict-aliasing")
 list(REMOVE_ITEM UI_SRC ${R}/runtime/ui/ios_export_ui.mm)
 set(IMGUI ${R}/third_party/imgui)
 set(IMGUI_SRC ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp

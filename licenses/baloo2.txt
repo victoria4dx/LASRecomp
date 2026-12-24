@@ -2,7 +2,7 @@ Baloo 2 font (SemiBold)
   Version:  1.640
   License:  SIL Open Font License 1.1
   Source:   https://github.com/EkType/Baloo2
-  Packages: Windows, macOS, Linux, Android
+  Packages: Windows, macOS, Linux, Android, iOS
 
 ----- OFL.txt -----
 

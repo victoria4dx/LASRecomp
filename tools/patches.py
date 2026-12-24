@@ -533,6 +533,7 @@ PATCHES[GAME_DYNRES_INIT_SITE] = _game_dynres_init
 # through f_7000d228d0(&out, transform x21, zone, &room, ...); right after it the hole (out at [sp+0x10]) and its
 # snapped tile-centre position (x21) tell the runtime which tile was dug - the first dig of a tile gives its item.
 DIG_HOLE_SITE = A.DIG_HOLE_SITE
+TREE_BONK_SITE = A.TREE_BONK_SITE
 
 
 
@@ -1103,6 +1104,14 @@ EFFECT_BONE_SITE = A.EFFECT_BONE_SITE
 # timer as before.
 TEXT_RATE_SITE = A.TEXT_RATE_SITE  # str w8, [x0, #0x284]
 TEXT_SNAP_SITE = A.TEXT_SNAP_SITE  # b.lt: the frame is short of the page's end
+# A message looked up by its label (main+0x10aaf40: x1 the message manager, x2 / x3 the label and its length, e.g.
+# "TalkingTree" of Npc:TalkingTree), as a message window opens: local achievements for dialogue (ach_events.c).
+MSG_LABEL_SITE = A.MSG_LABEL_SITE  # mov x8, x3
+# A song started (main+0x9fd60: x1 points at {name, length}, e.g. "BGM_ZELDA_NAME" from the file select's name
+# check or "BGM_RICHARD_230" from Richard's house): local achievements for songs (ach_events.c).
+BGM_PLAY_SITE = A.BGM_PLAY_SITE  # sub sp, sp, #0x100: the function's first instruction
+# A cucco out of life calls its flock (main+0x97d120 sets its attack byte here): Cuccos Gone Wild (ach_events.c).
+CUCCO_ATTACK_SITE = A.CUCCO_ATTACK_SITE  # mov w8, #1
 
 # ---- hook sites: the instruction stays as it is; just before it the runtime's rt_hook (runtime/hle/hooks.c) is asked
 # what to do - 0 run it, 1 the hook did it all, 2.. jump to the site's first.. target (each a label in its function).
@@ -1116,6 +1125,16 @@ BUFF_MUSIC_FLAGS_SITES = [A.BUFF_MUSIC_FLAGS_SITES_0, A.BUFF_MUSIC_FLAGS_SITES_1
                         A.BUFF_MUSIC_FLAGS_SITES_2, A.BUFF_MUSIC_FLAGS_SITES_3]
 
 HOOKS = {
+    A.ARABIC_READ_SITE: (0x2a0803e0, (), 'Arabic: read'),
+    A.ARABIC_GLYPH_SITE: (0x97ffcfad, (), 'Arabic: glyph'),
+    A.ARABIC_PRINT_SITE: (0x94000030, (), 'Arabic: print'),
+    A.ARABIC_PRINT_LINES_SITE: (0x9400000f, (), 'Arabic: print lines'),
+    A.ARABIC_BEGIN_SITE: (0x97fea232, (), 'Arabic: begin'),
+    A.ARABIC_END_LINES_SITE: (0x97fea22c, (), 'Arabic: end lines'),
+    A.ARABIC_END_SITE: (0x97fea219, (), 'Arabic: end'),
+    A.ARABIC_REGISTER_SITE: (0x97fffed5, (), 'Arabic: register'),
+    A.ARABIC_REGISTER_UTF8_SITE: (0x97fffee6, (), 'Arabic: register utf8'),
+    A.ARABIC_BULK_SITE: (0x97ffff34, (), 'Arabic: bulk'),
     BUFF_MUSIC_PICKUP_SITE: (0x97ccd77b, (), 'bl main+0xaf560: Guardian Acorn / Piece of Power music'),
     BUFF_MUSIC_FLAGS_SITES[0]: (0xb95b8d15, (), 'ldr w21, [x8, #0x1b8c]: music update, power-up sound flag'),
     BUFF_MUSIC_FLAGS_SITES[1]: (0xb95b8d14, (), 'ldr w20, [x8, #0x1b8c]: zone music, power-up sound flag'),
@@ -1133,6 +1152,7 @@ HOOKS = {
     ACTOR_EVENT_SITE: (0x97fb074a, (A.ACTOR_EVENT_SKIP,), 'bl main+0x80c290: an actor\'s event request (quick pickups: none)'),
     MCHIEF_STORY_SITE: (0x37380148, (A.MCHIEF_STORY_SKIP,), 'tbnz w8, #7: Moblin Chief, no story check on the Field'),
     DIG_HOLE_SITE: (0xf94007f6, (), 'ldr x22, [sp, #8]: a hole was dug (digs.c)'),
+    TREE_BONK_SITE: (0xaa0003f3, (), 'mov x19, x0: a tree was bonked, x0 the tree (weather.c: its snow)'),
     HOLE_CAP_SITES[0]: (0xf101451f, (), 'cmp x8, #0x51: dug-hole limit (digs.c)'),
     HOLE_CAP_SITES[1]: (0xf101411f, (), 'cmp x8, #0x50: dug-hole limit (digs.c)'),
     EMPTY_HANDLER_SITE: (0x9400005e, (A.EMPTY_HANDLER_CATCH,), 'bl std::function call: an empty event handler, as its catch'),
@@ -1148,4 +1168,7 @@ HOOKS = {
     EFFECT_BONE_SITE: (0xf9402ac0, (A.EFFECT_BONE_SKIP,), 'ldr x0, [x22, #0x50]: a bone-following effect without its bone, at the actor instead (#349)'),
     TEXT_RATE_SITE: (0xb9028408, (), 'str w8, [x0, #0x284]: a message pane\'s text step, set as a window opens (#681)'),
     TEXT_SNAP_SITE: (0x540002cb, (), 'b.lt: message text short of the page\'s end, Instant shows it all (#681)'),
+    MSG_LABEL_SITE: (0xaa0303e8, (), 'mov x8, x3: a message looked up by its label (achievements)'),
+    BGM_PLAY_SITE: (0xd10403ff, (), 'sub sp, sp, #0x100: a song started by name (achievements)'),
+    CUCCO_ATTACK_SITE: (0x320003e8, (), 'mov w8, #1: a cucco calls its flock (achievements)'),
 }

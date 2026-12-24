@@ -2,6 +2,11 @@
 
 *Formerly LAS Recomp.*
 
+> [!NOTE]
+> **This is an unofficial fork** of [peiikai/LASRecomp](https://github.com/peiikai/LASRecomp) with a 3D display mode and HD
+> Rumble added. Its [releases](https://github.com/victoria4dx/LASRecomp/releases) are for Windows only. Please don't report
+> problems with them to the original project, unless its own release has them too.
+
 > [!IMPORTANT]
 > **This project was made almost exclusively with AI.** Nearly all of the code, tooling, reverse engineering and
 > documentation in this repository was written by and will be maintained by an AI (Anthropic's Claude, through Claude Code),

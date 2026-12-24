@@ -123,7 +123,9 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // test build (a pre-release for a few players to try a fix) is test-<name>: the start screen says "Test build <name>",
 // and it previews LARECOMP_TEST_OF - the update check offers that release (or a later one) as soon as it's out, so its
 // players move to it.
-#define LARECOMP_VERSION "v0.6.2"
+// This fork's releases: v<the release it is based on>-3d.<n>. tag_rank doesn't know such a tag, so none is offered as an
+// update to another, and the official releases, which would take 3D and HD Rumble away, aren't looked at (RELEASES_URL).
+#define LARECOMP_VERSION "v0.6.4-3d.1"
 #define LARECOMP_TEST_OF "v0.6.2"
 // Experimental builds (the retired experimental.yml set these; Experimental moved to nightly): the build's time (YYYYMMDDHHMM, UTC; 0: not an
 // experimental build). They only look for a newer experimental build of their own platform, never a normal release.
@@ -133,7 +135,7 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 #define LARECOMP_NIGHTLY_STAMP 0LL
 // Update in the update dialog (runtime/update.h; macOS: Sparkle): nightlies have it, and release builds while this is
 // 1 (on from Beta 7; 0 = release builds offer Download only). Test builds never have it.
-#define LARECOMP_UPDATE_RELEASES 1
+#define LARECOMP_UPDATE_RELEASES 0  // (this fork: Download only, its files aren't signed with the project's key)
 // An experimental platform that joins the normal releases: from this release on, its experimental builds offer it
 // (and any later one) ahead of a newer experimental build. Android ships in Beta 6.
 #ifdef __ANDROID__
@@ -174,8 +176,8 @@ extern "C" const char *larecomp_version(void) { return LARECOMP_VERSION; }  // (
 // v0.<n>.<m> the same as beta_<n>.<m>; other tags (the alpha_* ones) are ignored. (Beta 5 and earlier only know
 // beta_<n>: they never offer a hotfix; builds before Beta 5.3 don't know v0.<n>.<m> either.) Offline / no curl /
 // anything unexpected: nothing is shown.
-#define RELEASES_URL "https://api.github.com/repos/peiikai/LASRecomp/releases?per_page=100"
-#define RELEASE_PAGE "https://github.com/peiikai/LASRecomp/releases/tag/"
+#define RELEASES_URL "https://api.github.com/repos/victoria4dx/LASRecomp/releases?per_page=100"
+#define RELEASE_PAGE "https://github.com/victoria4dx/LASRecomp/releases/tag/"
 
 #include "update_notes.h"  // tag_rank, tag_label; the update dialog's changelog
 #include "update.h"

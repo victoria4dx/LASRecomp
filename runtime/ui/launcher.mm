@@ -127,7 +127,7 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // players move to it.
 // This fork's releases: v<the release it is based on>-3d.<n>. tag_rank doesn't know such a tag, so none is offered as an
 // update to another, and the official releases, which would take 3D and HD Rumble away, aren't looked at (RELEASES_URL).
-#define LARECOMP_VERSION "v0.6.4-3d.1"
+#define LARECOMP_VERSION "v0.6.4-3d.2"
 #define LARECOMP_TEST_OF "v0.6.2"
 // Experimental builds (the retired experimental.yml set these; Experimental moved to nightly): the build's time (YYYYMMDDHHMM, UTC; 0: not an
 // experimental build). They only look for a newer experimental build of their own platform, never a normal release.

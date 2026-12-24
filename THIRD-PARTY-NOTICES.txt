@@ -837,7 +837,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ======================================================================================================================
 RenHDrum (HD Rumble)
-  Version:  0.8.1, commit 8d55469
+  Version:  0.8.1, commit 18a043b
   License:  MIT or Apache 2.0
   Source:   https://github.com/victoria4dx/RenHDrum/tree/flydigi-apex5
   Packages: Windows

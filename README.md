@@ -431,7 +431,7 @@ root (made from [`licenses/`](licenses)):
 | Hylia Serif font (Beta) | 0.009 | Free, not for profit (no license file) | https://artsyomni.com/hyliaserif |
 | BIZ UDPGothic font (Regular, Linux) | 1.05 (Google Fonts) | SIL OFL 1.1 | https://github.com/googlefonts/morisawa-biz-ud-gothic, https://github.com/google/fonts/tree/main/ofl/bizudpgothic |
 | DejaVu Sans font (Book, Bold) | 2.37 | Bitstream Vera license (DejaVu changes public domain) | https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37 |
-| RenHDrum (HD Rumble, Windows; with Flydigi Apex 5 support) | 0.8.1, commit `8d55469` | MIT or Apache 2.0 | https://github.com/victoria4dx/RenHDrum/tree/flydigi-apex5, https://github.com/trzz1214/RenHDrum |
+| RenHDrum (HD Rumble, Windows; with Flydigi Apex 5 support) | 0.8.1, commit `18a043b` | MIT or Apache 2.0 | https://github.com/victoria4dx/RenHDrum/tree/flydigi-apex5, https://github.com/trzz1214/RenHDrum |
 | SMAA (shader and lookup textures, built in) | 2013 (repository master) | MIT | https://github.com/iryoku/smaa |
 | Vulkan Memory Allocator (Windows, Linux, Android; built in) | 3.3.0 | MIT | https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/releases/tag/v3.3.0 |
 | AMD FidelityFX Super Resolution 1 (Windows, Linux, Android; ported, built in) | 1.0.2 | MIT | https://github.com/GPUOpen-Effects/FidelityFX-FSR/releases/tag/v1.0.2 |

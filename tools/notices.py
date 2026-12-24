@@ -89,7 +89,7 @@ COMPONENTS = [
          source='https://github.com/iryoku/smaa', packages=ALL,
          notes='Shader and lookup textures, built into the executable (third_party/smaa).',
          texts=[('LICENSE.txt', 'repo:third_party/smaa/LICENSE.txt')]),
-    dict(id='renhdrum', name='RenHDrum (HD Rumble)', version='0.8.1, commit 8d55469', license='MIT or Apache 2.0',
+    dict(id='renhdrum', name='RenHDrum (HD Rumble)', version='0.8.1, commit 18a043b', license='MIT or Apache 2.0',
          source='https://github.com/victoria4dx/RenHDrum/tree/flydigi-apex5', packages=(W,),
          notes='renhdrum.dll, where a package carries it, and its C bridge, built into the executable '
                '(third_party/renhdrum).',
